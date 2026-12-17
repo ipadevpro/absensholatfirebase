@@ -1,5 +1,52 @@
 import * as XLSX from "xlsx";
 import { Student, AttendanceStats } from "@/types";
+import { AVAILABLE_CLASSES } from "@/lib/constants";
+
+const CLASS_ORDER = new Map(AVAILABLE_CLASSES.map((c, i) => [c.id, i]));
+
+function jumatValue(item: { gender: string; jumatScore?: number | null }) {
+  if (item.gender !== "ikhwan") return "-";
+  return item.jumatScore !== null && item.jumatScore !== undefined ? item.jumatScore : "-";
+}
+
+function compareByName(a: { studentName: string }, b: { studentName: string }) {
+  return a.studentName.localeCompare(b.studentName, "id", { sensitivity: "base" });
+}
+
+function compareByClassThenName(
+  a: { classId: string; studentName: string },
+  b: { classId: string; studentName: string }
+) {
+  const ca = CLASS_ORDER.get(a.classId) ?? Number.MAX_SAFE_INTEGER;
+  const cb = CLASS_ORDER.get(b.classId) ?? Number.MAX_SAFE_INTEGER;
+  if (ca !== cb) return ca - cb;
+  if (a.classId !== b.classId) return a.classId.localeCompare(b.classId);
+  return compareByName(a, b);
+}
+
+/** Groups items (already sorted by class then name) by class, preserving order. */
+function groupByClass<T extends { classId: string; className: string }>(items: T[]) {
+  const groups: { classId: string; className: string; items: T[] }[] = [];
+  for (const item of items) {
+    const last = groups[groups.length - 1];
+    if (last && last.classId === item.classId) last.items.push(item);
+    else groups.push({ classId: item.classId, className: item.className, items: [item] });
+  }
+  return groups;
+}
+
+/** Excel sheet names: max 31 chars, no []:*?/\ and must be unique. */
+function uniqueSheetName(name: string, used: Set<string>) {
+  const base = name.replace(/[\[\]:*?/\\]/g, "-").slice(0, 31) || "Sheet";
+  let candidate = base;
+  let n = 2;
+  while (used.has(candidate.toLowerCase())) {
+    const suffix = ` (${n++})`;
+    candidate = base.slice(0, 31 - suffix.length) + suffix;
+  }
+  used.add(candidate.toLowerCase());
+  return candidate;
+}
 
 export interface DailyStudentAttendance {
   studentId: string;
@@ -76,7 +123,7 @@ export function exportMonthlyReportToXLSX({
   ];
 
   // 3. Table Data Rows
-  const dataRows = data.map((item, idx) => {
+  const dataRows = [...data].sort(compareByName).map((item, idx) => {
     const dateValues = dates.map(d => item.dailyStatus[d] || "-");
     const jumatCol = item.gender === "ikhwan"
       ? (item.jumatScore !== null && item.jumatScore !== undefined ? item.jumatScore : "-")
@@ -161,13 +208,14 @@ export function exportRangeReportToXLSX({
     periodLabel = `1 Tahun Penuh`;
   }
 
-  // ==========================================
-  // SHEET 1: REKAP NILAI (RENTANG BULAN / SEMESTER)
-  // ==========================================
-  const s1Title = [`REKAPITULASI NILAI ABSENSI SHOLAT - ${title.toUpperCase()}`];
-  const s1Sub = [`Periode: ${periodLabel} ${year} • Nilai tanpa simbol % • Haid dihitung hadir`];
-  const s1Blank: any[] = [];
-  const s1Headers = [
+  const subTitle = `Periode: ${periodLabel} ${year} • Nilai tanpa simbol % • Haid dihitung hadir`;
+  const blank: any[] = [];
+  const multiClass = new Set([
+    ...monthlySummaries.map(s => s.classId),
+    ...dailyAttendances.map(d => d.classId),
+  ]).size > 1;
+
+  const monthlyHeaders = [
     "No",
     "NIS",
     "Nama Siswa",
@@ -178,32 +226,7 @@ export function exportRangeReportToXLSX({
     "Rata-rata Nilai",
     "Grade",
   ];
-
-  const s1Rows = monthlySummaries.map((item, idx) => {
-    const monthCols = selectedMonths.map(m => {
-      const val = item.monthlyScores[m];
-      return val !== null && val !== undefined ? val : "-";
-    });
-
-    const jumatCol = item.gender === "ikhwan"
-      ? (item.jumatScore !== null && item.jumatScore !== undefined ? item.jumatScore : "-")
-      : "-";
-
-    return [
-      idx + 1,
-      item.studentNis || "-",
-      item.studentName,
-      item.className,
-      item.gender === "ikhwan" ? "Ikhwan" : "Akhwat",
-      ...monthCols,
-      jumatCol,
-      item.averageScore,
-      item.grade,
-    ];
-  });
-
-  const wsMonthly = XLSX.utils.aoa_to_sheet([s1Title, s1Sub, s1Blank, s1Headers, ...s1Rows]);
-  wsMonthly["!cols"] = [
+  const monthlyCols = [
     { wch: 5 },  // No
     { wch: 14 }, // NIS
     { wch: 28 }, // Nama
@@ -214,64 +237,105 @@ export function exportRangeReportToXLSX({
     { wch: 15 }, // Rata-rata Nilai
     { wch: 8 },  // Grade
   ];
-  XLSX.utils.book_append_sheet(wb, wsMonthly, "Rekap Nilai");
+  const toMonthlyRows = (items: MonthlyStudentSummary[]) => items.map((item, idx) => {
+    const monthCols = selectedMonths.map(m => {
+      const val = item.monthlyScores[m];
+      return val !== null && val !== undefined ? val : "-";
+    });
+    return [
+      idx + 1,
+      item.studentNis || "-",
+      item.studentName,
+      item.className,
+      item.gender === "ikhwan" ? "Ikhwan" : "Akhwat",
+      ...monthCols,
+      jumatValue(item),
+      item.averageScore,
+      item.grade,
+    ];
+  });
+
+  const dailyHeaders = [
+    "No",
+    "NIS",
+    "Nama Siswa",
+    "Kelas",
+    "Kategori",
+    ...allDates,
+    "Total Hadir",
+    "Total Target",
+    "Nilai Sholat Jum'at",
+    "Nilai Akhir",
+    "Grade",
+  ];
+  const dailyCols = [
+    { wch: 5 },
+    { wch: 14 },
+    { wch: 28 },
+    { wch: 10 },
+    { wch: 10 },
+    ...allDates.map(() => ({ wch: 14 })),
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 20 },
+    { wch: 10 },
+    { wch: 8 },
+  ];
+  const toDailyRows = (items: DailyStudentAttendance[]) => items.map((item, idx) => [
+    idx + 1,
+    item.studentNis || "-",
+    item.studentName,
+    item.className,
+    item.gender === "ikhwan" ? "Ikhwan" : "Akhwat",
+    ...allDates.map(d => item.dailyStatus[d] || "-"),
+    item.totalAttended,
+    item.totalTarget,
+    jumatValue(item),
+    item.score,
+    item.grade,
+  ]);
+
+  const usedSheetNames = new Set<string>();
+  const appendSheet = (rows: any[][], cols: { wch: number }[], name: string) => {
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws["!cols"] = cols;
+    XLSX.utils.book_append_sheet(wb, ws, uniqueSheetName(name, usedSheetNames));
+  };
+
+  const sortedSummaries = [...monthlySummaries].sort(compareByClassThenName);
+  const sortedDaily = [...dailyAttendances].sort(compareByClassThenName);
 
   // ==========================================
-  // SHEET 2: DETAIL TANGGAL / HARIAN
+  // SHEET REKAP NILAI GABUNGAN (hanya jika lebih dari 1 kelas)
+  // ==========================================
+  if (multiClass) {
+    appendSheet(
+      [[`REKAPITULASI NILAI ABSENSI SHOLAT - ${title.toUpperCase()}`], [subTitle], blank, monthlyHeaders, ...toMonthlyRows(sortedSummaries)],
+      monthlyCols,
+      "Rekap Semua Kelas"
+    );
+  }
+
+  // ==========================================
+  // SHEET PER KELAS: REKAP NILAI (nama urut abjad)
+  // ==========================================
+  for (const group of groupByClass(sortedSummaries)) {
+    appendSheet(
+      [[`REKAPITULASI NILAI ABSENSI SHOLAT - KELAS ${group.className.toUpperCase()}`], [subTitle], blank, monthlyHeaders, ...toMonthlyRows(group.items)],
+      monthlyCols,
+      multiClass ? `Kelas ${group.className}` : "Rekap Nilai"
+    );
+  }
+
+  // ==========================================
+  // SHEET DETAIL TANGGAL / HARIAN (urut kelas, lalu nama)
   // ==========================================
   if (allDates.length > 0) {
-    const s2Title = [`DETAIL HARIAN KEHADIRAN SHOLAT - ${title.toUpperCase()}`];
-    const s2Sub = [`Periode: ${periodLabel} ${year} • Nilai tanpa simbol % • Haid dihitung hadir`];
-    const s2Headers = [
-      "No",
-      "NIS",
-      "Nama Siswa",
-      "Kelas",
-      "Kategori",
-      ...allDates,
-      "Total Hadir",
-      "Total Target",
-      "Nilai Sholat Jum'at",
-      "Nilai Akhir",
-      "Grade",
-    ];
-
-    const s2Rows = dailyAttendances.map((item, idx) => {
-      const dateCols = allDates.map(d => item.dailyStatus[d] || "-");
-      const jumatCol = item.gender === "ikhwan"
-        ? (item.jumatScore !== null && item.jumatScore !== undefined ? item.jumatScore : "-")
-        : "-";
-
-      return [
-        idx + 1,
-        item.studentNis || "-",
-        item.studentName,
-        item.className,
-        item.gender === "ikhwan" ? "Ikhwan" : "Akhwat",
-        ...dateCols,
-        item.totalAttended,
-        item.totalTarget,
-        jumatCol,
-        item.score,
-        item.grade,
-      ];
-    });
-
-    const wsDaily = XLSX.utils.aoa_to_sheet([s2Title, s2Sub, s1Blank, s2Headers, ...s2Rows]);
-    wsDaily["!cols"] = [
-      { wch: 5 },
-      { wch: 14 },
-      { wch: 28 },
-      { wch: 10 },
-      { wch: 10 },
-      ...allDates.map(() => ({ wch: 14 })),
-      { wch: 12 },
-      { wch: 12 },
-      { wch: 20 },
-      { wch: 10 },
-      { wch: 8 },
-    ];
-    XLSX.utils.book_append_sheet(wb, wsDaily, "Detail Tanggal");
+    appendSheet(
+      [[`DETAIL HARIAN KEHADIRAN SHOLAT - ${title.toUpperCase()}`], [subTitle], blank, dailyHeaders, ...toDailyRows(sortedDaily)],
+      dailyCols,
+      "Detail Tanggal"
+    );
   }
 
   let fileSlug = `Bulan_${startMonth}_sd_${endMonth}`;
