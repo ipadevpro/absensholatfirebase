@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { getAttendanceStats, getRangeAttendanceData } from "./reports";
-import { getDocs } from "firebase/firestore";
+import { getDocs, getDocsFromServer, where } from "firebase/firestore";
 
 vi.mock("firebase/firestore", () => {
   return {
@@ -10,6 +10,7 @@ vi.mock("firebase/firestore", () => {
     where: vi.fn(),
     doc: vi.fn(),
     getDocs: vi.fn(),
+    getDocsFromServer: vi.fn(),
   };
 });
 
@@ -131,9 +132,14 @@ describe("reports", () => {
         ],
       };
 
-      vi.mocked(getDocs)
+      // Attendance is queried per gender (to use the classId+gender+date index)
+      const byGender = (g: string) => ({
+        docs: mockAttendanceSnapshot.docs.filter((d) => d.data().gender === g),
+      });
+      vi.mocked(getDocsFromServer)
         .mockResolvedValueOnce(mockStudentsSnapshot as any)
-        .mockResolvedValueOnce(mockAttendanceSnapshot as any);
+        .mockResolvedValueOnce(byGender("ikhwan") as any)
+        .mockResolvedValueOnce(byGender("akhwat") as any);
 
       const result = await getRangeAttendanceData({
         classIds: ["7a"],
@@ -144,6 +150,9 @@ describe("reports", () => {
       });
 
       expect(result.monthlySummaries.length).toBe(2);
+      expect(getDocsFromServer).toHaveBeenCalledTimes(3);
+      expect(where).toHaveBeenCalledWith("gender", "==", "ikhwan");
+      expect(where).toHaveBeenCalledWith("gender", "==", "akhwat");
 
       // Check Ikhwan summary
       const ikhwanSummary = result.monthlySummaries.find((s) => s.studentId === "student-ikhwan");

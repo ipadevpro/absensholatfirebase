@@ -1,4 +1,4 @@
-import { collection, getDocs, query, where } from "firebase/firestore";
+import { collection, getDocs, getDocsFromServer, query, where } from "firebase/firestore";
 import { db } from "@/lib/firebase/config";
 import { AttendanceStats, Student } from "@/types";
 import { AVAILABLE_CLASSES } from "@/lib/constants";
@@ -306,7 +306,7 @@ export async function getRangeAttendanceData({
     if (gender && gender !== "all") {
       q = query(collection(db, "students"), where("classId", "in", chunk), where("gender", "==", gender));
     }
-    const snap = await getDocs(q);
+    const snap = await getDocsFromServer(q);
     snap.docs.forEach((doc) => {
       students.push({ id: doc.id, ...doc.data() } as Student);
     });
@@ -317,26 +317,26 @@ export async function getRangeAttendanceData({
   const lastDay = new Date(year, endMonth, 0).getDate();
   const endDateStr = `${year}-${String(endMonth).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
 
+  // Selalu filter per gender (classId + gender + date) agar memakai composite
+  // index yang sudah ada. Tanpa filter gender, query "in" + rentang tanggal
+  // butuh index (classId, date) yang tidak tersedia sehingga data tidak terbaca.
+  // Ambil langsung dari server agar absen terbaru koordinator tidak tertinggal
+  // karena cache offline (IndexedDB) di perangkat pembina/admin.
+  const genders = gender && gender !== "all" ? [gender] : ["ikhwan", "akhwat"];
   const records: any[] = [];
   for (let i = 0; i < classIds.length; i += chunkSize) {
     const chunk = classIds.slice(i, i + chunkSize);
-    let q = query(
-      collection(db, ATTENDANCE_COLLECTION),
-      where("classId", "in", chunk),
-      where("date", ">=", startDateStr),
-      where("date", "<=", endDateStr)
-    );
-    if (gender && gender !== "all") {
-      q = query(
+    for (const g of genders) {
+      const q = query(
         collection(db, ATTENDANCE_COLLECTION),
         where("classId", "in", chunk),
-        where("gender", "==", gender),
+        where("gender", "==", g),
         where("date", ">=", startDateStr),
         where("date", "<=", endDateStr)
       );
+      const snap = await getDocsFromServer(q);
+      snap.docs.forEach((doc) => records.push(doc.data()));
     }
-    const snap = await getDocs(q);
-    snap.docs.forEach((doc) => records.push(doc.data()));
   }
 
   // 3. Extract unique sorted dates
