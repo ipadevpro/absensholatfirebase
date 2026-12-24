@@ -1,28 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { getAllSupervisors } from "@/lib/db/supervisors";
+import { useCallback, useEffect, useState } from "react";
 import { syncSupervisorEmails } from "@/app/actions/supervisor";
-import SupervisorsList from "./components/SupervisorsList";
+import { AdminOnly } from "@/components/shared/AdminOnly";
+import { LoadError } from "@/components/shared/LoadError";
 import { useAuth } from "@/contexts/AuthContext";
+import { getAllSupervisors } from "@/lib/db/supervisors";
 import { Supervisor } from "@/types";
+import SupervisorsList from "./components/SupervisorsList";
 
 export default function SupervisorsPage() {
-  const { role, loading: authLoading } = useAuth();
-  const [supervisors, setSupervisors] = useState<Supervisor[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { role } = useAuth();
+  const [supervisors, setSupervisors] = useState<Supervisor[] | null>(null);
+  const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
-    if (role === "admin") {
-      fetchSupervisors();
-    }
-  }, [role]);
-
-  const fetchSupervisors = async () => {
+  const load = useCallback(async () => {
+    setFailed(false);
     try {
       const data = await getAllSupervisors();
       setSupervisors(data);
-      if (data.some(s => !s.email)) {
+      if (data.some((s) => !s.email)) {
         syncSupervisorEmails().then((res) => {
           if (res.success && res.count && res.count > 0) {
             getAllSupervisors().then(setSupervisors);
@@ -30,35 +27,18 @@ export default function SupervisorsPage() {
         });
       }
     } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
+      console.error("Error loading supervisors:", e);
+      setFailed(true);
     }
-  };
+  }, []);
 
-  if (authLoading) return null;
-
-  if (role !== "admin") {
-    return (
-      <div className="flex h-full items-center justify-center text-center p-12">
-        <div className="bg-destructive/10 text-destructive p-8 rounded-xl border border-destructive/20 max-w-md">
-          <h2 className="text-lg font-bold mb-2">Akses Terbatas</h2>
-          <p className="text-sm">Maaf, halaman ini hanya dapat diakses oleh Admin (Guru).</p>
-        </div>
-      </div>
-    );
-  }
+  useEffect(() => {
+    if (role === "admin") load();
+  }, [role, load]);
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto pb-12">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-foreground">Manajemen Pembina</h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Kelola akun guru pembina/pembimbing absensi sholat.
-        </p>
-      </div>
-      
-      <SupervisorsList initialSupervisors={supervisors} loading={loading} />
-    </div>
+    <AdminOnly>
+      {failed ? <LoadError onRetry={load} /> : <SupervisorsList initialSupervisors={supervisors ?? []} loading={!supervisors} />}
+    </AdminOnly>
   );
 }

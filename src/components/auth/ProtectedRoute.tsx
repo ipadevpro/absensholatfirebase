@@ -21,9 +21,9 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen" role="status" aria-label="Loading">
-        <span className="sr-only">Loading...</span>
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-green-600"></div>
+      <div className="flex min-h-dvh items-center justify-center" role="status">
+        <span className="sr-only">Memuat aplikasi</span>
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-border border-b-primary" aria-hidden />
       </div>
     );
   }

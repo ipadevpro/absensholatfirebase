@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import React from "react";
 import { render, screen } from "@testing-library/react";
-import { AttendanceStats, getGrade } from "./AttendanceStats";
+import { AttendanceStats } from "./AttendanceStats";
+import { getGrade } from "@/lib/db/reports";
 import { AttendanceStats as AttendanceStatsType } from "@/types";
+
+vi.mock("@/lib/firebase/config", () => ({ db: {} }));
 
 describe("AttendanceStats", () => {
   const mockStats: AttendanceStatsType[] = [
@@ -42,9 +45,9 @@ describe("AttendanceStats", () => {
     );
 
     // Card title & table header should be rendered
-    expect(screen.getByText("Hasil Rekapitulasi")).toBeDefined();
+    expect(screen.getByText("Nilai per siswa")).toBeDefined();
     expect(screen.getByText("Peringkat")).toBeDefined();
-    expect(screen.getByText("Nama Siswa")).toBeDefined();
+    expect(screen.getByText("Nama siswa")).toBeDefined();
     expect(screen.getByText("Hadir")).toBeDefined();
     expect(screen.getByText("Target")).toBeDefined();
     expect(screen.getByText("Nilai")).toBeDefined();
@@ -55,16 +58,16 @@ describe("AttendanceStats", () => {
     expect(skeletons.length).toBeGreaterThan(0);
 
     // Empty state should not be visible
-    expect(screen.queryByText("Belum ada data untuk ditampilkan")).toBeNull();
+    expect(screen.queryByText("Belum ada absensi di bulan ini")).toBeNull();
     expect(screen.queryByText("Ahmad Fauzi")).toBeNull();
   });
 
   it("renders empty state when not loading and stats array is empty", () => {
     render(<AttendanceStats stats={[]} loading={false} />);
 
-    expect(screen.getByText("Belum ada data untuk ditampilkan")).toBeDefined();
+    expect(screen.getByText("Belum ada absensi di bulan ini")).toBeDefined();
     expect(
-      screen.getByText('Pilih kelas, kategori, bulan, dan tahun lalu klik "Tampilkan".')
+      screen.getByText("Pilih bulan, kelas, atau kategori lain untuk melihat nilainya.")
     ).toBeDefined();
   });
 
@@ -72,7 +75,7 @@ describe("AttendanceStats", () => {
     render(<AttendanceStats stats={mockStats} loading={false} />);
 
     // Total days indicator should be shown (20 / 2 = 10 days)
-    expect(screen.getByText("10 Hari Terabsen")).toBeDefined();
+    expect(screen.getByText("10 hari terabsen")).toBeDefined();
 
     // Students rendered
     expect(screen.getByText("Ahmad Fauzi")).toBeDefined();

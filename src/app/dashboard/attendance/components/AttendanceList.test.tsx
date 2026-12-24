@@ -1,141 +1,76 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { AttendanceList } from "./AttendanceList";
 import { Student } from "@/types";
 
+const student = (id: string, name: string, gender: Student["gender"] = "ikhwan"): Student => ({
+  id,
+  name,
+  classId: "7a",
+  gender,
+  createdAt: new Date(),
+});
+const students = [student("student-1", "Ahmad Fauzi"), student("student-2", "Budi Santoso")];
+
 describe("AttendanceList", () => {
-  const mockStudents: Student[] = [
-    {
-      id: "student-1",
-      name: "Ahmad Fauzi",
-      classId: "7a",
-      gender: "ikhwan",
-      createdAt: new Date(),
-    },
-    {
-      id: "student-2",
-      name: "Budi Santoso",
-      classId: "7a",
-      gender: "ikhwan",
-      createdAt: new Date(),
-    },
-  ];
-
-  it("renders 5 skeleton items when loading is true with legend intact", () => {
+  it("renders skeleton rows while loading", () => {
     const { container } = render(
-      <AttendanceList
-        students={[]}
-        studentStatuses={{}}
-        updatingIds={new Set()}
-        onStatusChange={vi.fn()}
-        prayerKey="zuhur"
-        gender="ikhwan"
-        loading={true}
-      />
+      <AttendanceList students={[]} studentStatuses={{}} onStatusChange={vi.fn()} gender="ikhwan" loading />
     );
-
-    // Should find animated skeleton elements
-    const skeletons = container.querySelectorAll(".animate-pulse");
-    expect(skeletons.length).toBeGreaterThan(0);
-
-    // Legend should be present
-    expect(screen.getByText("Keterangan Status:")).toBeDefined();
-    expect(screen.getByText("Hadir")).toBeDefined();
-    expect(screen.getByText("Sakit")).toBeDefined();
-    expect(screen.getByText("Izin")).toBeDefined();
-    expect(screen.getByText("Alpa")).toBeDefined();
+    expect(container.querySelectorAll(".animate-pulse").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("radio")).toBeNull();
   });
 
-  it("renders empty state when not loading and students array is empty", () => {
-    render(
-      <AttendanceList
-        students={[]}
-        studentStatuses={{}}
-        updatingIds={new Set()}
-        onStatusChange={vi.fn()}
-        prayerKey="zuhur"
-        gender="ikhwan"
-        loading={false}
-      />
-    );
-
-    expect(screen.getByText("Belum Ada Siswa")).toBeDefined();
+  it("explains an empty class", () => {
+    render(<AttendanceList students={[]} studentStatuses={{}} onStatusChange={vi.fn()} gender="ikhwan" />);
+    expect(screen.getByText("Belum ada siswa")).toBeDefined();
   });
 
-  it("renders student cards and handles status change when students exist", () => {
+  it("reports the chosen status for the right student", () => {
     const onStatusChange = vi.fn();
     render(
       <AttendanceList
-        students={mockStudents}
+        students={students}
         studentStatuses={{ "student-1": "hadir" }}
-        updatingIds={new Set()}
         onStatusChange={onStatusChange}
-        prayerKey="zuhur"
         gender="ikhwan"
-        loading={false}
       />
     );
+    const ahmad = within(screen.getByRole("radiogroup", { name: "Ahmad Fauzi" }));
+    const budi = within(screen.getByRole("radiogroup", { name: "Budi Santoso" }));
+    expect((ahmad.getByRole("radio", { name: "Hadir" }) as HTMLInputElement).checked).toBe(true);
+    expect((ahmad.getByRole("radio", { name: "Sakit" }) as HTMLInputElement).checked).toBe(false);
 
-    expect(screen.getByText("Ahmad Fauzi")).toBeDefined();
-    expect(screen.getByText("Budi Santoso")).toBeDefined();
-
-    // Find and click 'S' (sakit) button for second student
-    const buttons = screen.getAllByTitle("Sakit");
-    expect(buttons.length).toBe(2);
-    fireEvent.click(buttons[1]);
+    fireEvent.click(budi.getByRole("radio", { name: "Sakit" }));
     expect(onStatusChange).toHaveBeenCalledWith("student-2", "sakit");
   });
 
-  it("shows Haid status option when gender is akhwat", () => {
-    const akhwatStudent: Student = {
-      id: "student-3",
-      name: "Fatimah Zahra",
-      classId: "7b",
-      gender: "akhwat",
-      createdAt: new Date(),
-    };
-
-    render(
-      <AttendanceList
-        students={[akhwatStudent]}
-        studentStatuses={{}}
-        updatingIds={new Set()}
-        onStatusChange={vi.fn()}
-        prayerKey="zuhur"
-        gender="akhwat"
-        loading={false}
-      />
-    );
-
-    expect(screen.getByTitle("Haid")).toBeDefined();
-    expect(screen.getByText("Haid")).toBeDefined();
+  it("offers Haid only for akhwat", () => {
+    const props = { studentStatuses: {}, onStatusChange: vi.fn() };
+    const { unmount } = render(<AttendanceList {...props} students={students} gender="ikhwan" />);
+    expect(screen.queryByRole("radio", { name: "Haid" })).toBeNull();
+    unmount();
+    render(<AttendanceList {...props} students={[student("s", "Fatimah Zahra", "akhwat")]} gender="akhwat" />);
+    expect(screen.getByRole("radio", { name: "Haid" })).toBeDefined();
   });
 
-  it("sets correct aria-pressed, aria-label and touch-manipulation attributes on status buttons", () => {
+  it("marks only students without a status after a save attempt", () => {
     render(
       <AttendanceList
-        students={mockStudents}
-        studentStatuses={{ "student-1": "hadir" }}
-        updatingIds={new Set()}
+        students={students}
+        studentStatuses={{ "student-1": "sakit" }}
         onStatusChange={vi.fn()}
-        prayerKey="zuhur"
         gender="ikhwan"
-        loading={false}
+        showMissing
       />
     );
+    expect(screen.getAllByText("Belum ditandai")).toHaveLength(1);
+  });
 
-    // Ahmad Fauzi's Hadir button should have aria-pressed=true
-    const ahmadHadirBtn = screen.getByRole("button", { name: "Ahmad Fauzi - Hadir" });
-    expect(ahmadHadirBtn).toBeDefined();
-    expect(ahmadHadirBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(ahmadHadirBtn.className).toContain("touch-manipulation");
-    expect(ahmadHadirBtn.className).toContain("active:scale-[0.96]");
-
-    // Ahmad Fauzi's Sakit button should have aria-pressed=false
-    const ahmadSakitBtn = screen.getByRole("button", { name: "Ahmad Fauzi - Sakit" });
-    expect(ahmadSakitBtn).toBeDefined();
-    expect(ahmadSakitBtn.getAttribute("aria-pressed")).toBe("false");
+  it("disables every option when locked", () => {
+    render(<AttendanceList students={students} studentStatuses={{}} onStatusChange={vi.fn()} gender="ikhwan" disabled />);
+    expect(screen.getAllByRole("radio").every((r) => (r as HTMLInputElement).disabled)).toBe(true);
   });
 });

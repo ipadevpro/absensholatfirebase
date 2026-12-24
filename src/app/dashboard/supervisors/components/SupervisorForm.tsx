@@ -1,159 +1,86 @@
 "use client";
 
 import { useState } from "react";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { AlertCircle, Loader2 } from "lucide-react";
-import { Checkbox } from "@/components/ui/checkbox";
+import { SheetBody, SheetFooter } from "@/components/ui/sheet";
+import { Field } from "@/components/shared/Field";
+import { PasswordInput } from "@/components/shared/PasswordInput";
+import { isEmail, isPassword, isRequired, useForm } from "@/hooks/useForm";
 import { AVAILABLE_CLASSES } from "@/lib/constants";
 
-interface SupervisorFormProps {
-  onSubmit: (data: {
-    name: string;
-    email: string;
-    password: string;
-    classes: string[];
-  }) => Promise<boolean | void>;
-  isLoading?: boolean;
-  error?: string | null;
-  onCancel?: () => void;
+export interface SupervisorData {
+  name: string;
+  email: string;
+  password: string;
+  classes: string[];
 }
 
-export default function SupervisorForm({ onSubmit, isLoading = false, error, onCancel }: SupervisorFormProps) {
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [selectedClasses, setSelectedClasses] = useState<string[]>([]);
+interface SupervisorFormProps {
+  onSubmit: (data: SupervisorData) => void;
+  onCancel: () => void;
+  isLoading: boolean;
+  error: string | null;
+}
 
-  const handleSubmit = async (e: React.FormEvent) => {
+const GRADES = Array.from(new Set(AVAILABLE_CLASSES.map((c) => c.id.charAt(0))));
+
+export default function SupervisorForm({ onSubmit, onCancel, isLoading, error }: SupervisorFormProps) {
+  const form = useForm(
+    { name: "", email: "", password: "" },
+    { name: isRequired("Isi nama pembina."), email: isEmail, password: isPassword }
+  );
+  const [classes, setClasses] = useState<string[]>([]);
+
+  const toggle = (id: string) =>
+    setClasses((prev) => (prev.includes(id) ? prev.filter((c) => c !== id) : [...prev, id]));
+
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !email || !password) return;
-
-    const success = await onSubmit({ 
-      name, 
-      email, 
-      password, 
-      classes: selectedClasses 
-    });
-    if (success !== false) {
-      setName("");
-      setEmail("");
-      setPassword("");
-      setSelectedClasses([]);
-    }
+    if (!form.validate()) return;
+    const { name, email, password } = form.values;
+    onSubmit({ name: name.trim(), email: email.trim(), password, classes });
   };
 
   return (
-    <Card className="w-full max-w-lg mx-auto rounded-xl border border-border bg-card shadow-sm">
-      <CardHeader className="p-5 pb-3 border-b border-border">
-        <CardTitle className="text-base font-semibold text-foreground">Tambah Pembina Baru</CardTitle>
-      </CardHeader>
-      <form onSubmit={handleSubmit}>
-        <CardContent className="p-5 space-y-4">
-          {error && (
-            <div className="bg-destructive/10 text-destructive text-xs p-3 rounded-lg border border-destructive/20 flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <p>{error}</p>
-            </div>
-          )}
-          <div className="space-y-1.5">
-            <Label htmlFor="name" className="text-xs font-medium text-foreground">Nama Lengkap</Label>
-            <Input
-              id="name"
-              placeholder="Nama Guru Pembina"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="rounded-lg border-input bg-background h-9 text-sm"
-              required
-            />
-          </div>
-          
-          <div className="space-y-1.5">
-            <Label htmlFor="email" className="text-xs font-medium text-foreground">Email</Label>
-            <Input
-              id="email"
-              type="email"
-              placeholder="pembina@smppgii1.sch.id"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="rounded-lg border-input bg-background h-9 text-sm"
-              required
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="password" className="text-xs font-medium text-foreground">Password</Label>
-            <Input
-              id="password"
-              type="password"
-              placeholder="Minimal 6 karakter"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="rounded-lg border-input bg-background h-9 text-sm"
-              required
-              minLength={6}
-            />
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs font-medium text-foreground">Kelas Binaan</Label>
-              <span className="text-[11px] text-muted-foreground">
-                {selectedClasses.length} kelas dipilih
-              </span>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 p-3.5 border border-border rounded-xl bg-muted/30 max-h-48 overflow-y-auto">
-              {AVAILABLE_CLASSES.map((cls) => (
-                <div key={cls.id} className="flex items-center gap-2 p-1 rounded-md hover:bg-accent/50 transition-colors">
-                  <Checkbox
-                    id={`class-${cls.id}`}
-                    checked={selectedClasses.includes(cls.id)}
-                    onCheckedChange={(checked) => {
-                      if (checked) {
-                        setSelectedClasses([...selectedClasses, cls.id]);
-                      } else {
-                        setSelectedClasses(selectedClasses.filter((c) => c !== cls.id));
-                      }
-                    }}
-                    className="rounded-md h-4 w-4"
-                  />
-                  <label htmlFor={`class-${cls.id}`} className="text-xs font-medium text-foreground cursor-pointer select-none py-1 flex-1">
-                    Kelas {cls.name}
-                  </label>
-                </div>
+    <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
+      <SheetBody>
+        <Field id="name" label="Nama lengkap" error={form.errors.name}>
+          <Input {...form.input("name")} autoComplete="off" />
+        </Field>
+        <Field id="email" label="Email" error={form.errors.email}>
+          <Input {...form.input("email")} type="email" autoComplete="off" placeholder="nama@sekolah.sch.id" />
+        </Field>
+        <Field id="password" label="Password" error={form.errors.password} hint="Minimal 6 karakter. Tersimpan untuk lembar cetak akun.">
+          <PasswordInput {...form.input("password")} defaultVisible autoComplete="new-password" />
+        </Field>
+        <fieldset className="space-y-3">
+          <legend className="text-sm font-medium">
+            Kelas binaan <span className="font-normal text-muted-foreground">({classes.length} dipilih)</span>
+          </legend>
+          {GRADES.map((grade) => (
+            <div key={grade} role="group" aria-label={`Kelas ${grade}`} className="grid grid-cols-5 gap-1.5">
+              {AVAILABLE_CLASSES.filter((c) => c.id.startsWith(grade)).map((c) => (
+                <label key={c.id} className="relative touch-manipulation">
+                  <input type="checkbox" checked={classes.includes(c.id)} onChange={() => toggle(c.id)} className="peer absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed" />
+                  <span className="flex h-11 select-none items-center justify-center rounded-lg border border-input text-sm font-medium tabular-nums transition-colors duration-100 peer-[:hover:not(:checked)]:bg-accent peer-checked:border-primary peer-checked:bg-primary peer-checked:text-primary-foreground peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 md:h-10">
+                    {c.name}
+                  </span>
+                </label>
               ))}
             </div>
-          </div>
-        </CardContent>
-        <CardFooter className="p-5 pt-0 flex flex-col-reverse sm:flex-row gap-2">
-          {onCancel && (
-            <Button 
-              type="button" 
-              variant="outline" 
-              onClick={onCancel} 
-              className="w-full sm:w-auto rounded-lg border-border h-9 px-4 text-xs font-medium active:scale-[0.97] touch-manipulation"
-            >
-              Batal
-            </Button>
-          )}
-          <Button 
-            type="submit" 
-            className="w-full sm:flex-1 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground h-9 text-xs font-medium active:scale-[0.97] touch-manipulation" 
-            disabled={isLoading}
-          >
-            {isLoading ? (
-              <>
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                Menambahkan...
-              </>
-            ) : (
-              "Tambah Pembina"
-            )}
-          </Button>
-        </CardFooter>
-      </form>
-    </Card>
+          ))}
+        </fieldset>
+        {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
+      </SheetBody>
+      <SheetFooter>
+        <Button type="button" variant="outline" onClick={onCancel}>Batal</Button>
+        <Button type="submit" disabled={isLoading}>
+          {isLoading && <Loader2 className="animate-spin" />}
+          Buat akun
+        </Button>
+      </SheetFooter>
+    </form>
   );
 }

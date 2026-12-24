@@ -1,15 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Download, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetBody, SheetFooter } from "@/components/ui/sheet";
+import { Field } from "@/components/shared/Field";
 import { AVAILABLE_CLASSES } from "@/lib/constants";
 import { getRangeAttendanceData } from "@/lib/db/reports";
 import { exportRangeReportToXLSX } from "@/lib/exportExcel";
-import { toast } from "sonner";
-import { FileSpreadsheet, Loader2, CheckCircle2, CalendarRange, Sparkles } from "lucide-react";
+import { MONTH_NAMES, classLabel, genderLabel } from "@/lib/labels";
+import { cn } from "@/lib/utils";
 
 interface ExportRangeDialogProps {
   open: boolean;
@@ -20,9 +22,13 @@ interface ExportRangeDialogProps {
   supervisorClasses?: string[];
 }
 
-const MONTH_NAMES = [
-  "Januari", "Februari", "Maret", "April", "Mei", "Juni",
-  "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+type PresetKey = "ganjil" | "genap" | "year" | "current";
+
+const PRESETS: { key: PresetKey; label: string; months: string }[] = [
+  { key: "ganjil", label: "Semester ganjil", months: "Juli sampai Desember" },
+  { key: "genap", label: "Semester genap", months: "Januari sampai Juni" },
+  { key: "current", label: "Bulan ini", months: MONTH_NAMES[new Date().getMonth()] },
+  { key: "year", label: "Satu tahun", months: "Januari sampai Desember" },
 ];
 
 export function ExportRangeDialog({
@@ -49,8 +55,9 @@ export function ExportRangeDialog({
   const [targetClassScope, setTargetClassScope] = useState<string>("all");
   const [targetGender, setTargetGender] = useState<string>("all");
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [problem, setProblem] = useState<string | null>(null);
 
-  const applyPreset = (presetKey: "ganjil" | "genap" | "year" | "current") => {
+  const applyPreset = (presetKey: PresetKey) => {
     setSelectedPreset(presetKey);
     if (presetKey === "ganjil") {
       setStartMonth(7);
@@ -87,6 +94,7 @@ export function ExportRangeDialog({
 
   const handleDownload = async () => {
     setIsExporting(true);
+    setProblem(null);
     try {
       // 1. Determine target classes
       let classIds: string[] = [];
@@ -98,34 +106,24 @@ export function ExportRangeDialog({
           scopeTitle = "Seluruh Kelas SMP PGII 1 Bandung";
         } else {
           classIds = [targetClassScope];
-          const cName = AVAILABLE_CLASSES.find((c) => c.id === targetClassScope)?.name || targetClassScope;
-          scopeTitle = `Kelas ${cName}`;
+          scopeTitle = `Kelas ${classLabel(targetClassScope)}`;
         }
       } else if (userRole === "supervisor") {
         const allowed = supervisorClasses.length > 0 ? supervisorClasses : AVAILABLE_CLASSES.map((c) => c.id);
         if (targetClassScope === "all") {
           classIds = allowed;
-          scopeTitle = `Kelas Binaan (${allowed.map((c) => AVAILABLE_CLASSES.find((cls) => cls.id === c)?.name || c).join(", ")})`;
+          scopeTitle = `Kelas Binaan (${allowed.map(classLabel).join(", ")})`;
         } else {
           classIds = [targetClassScope];
-          const cName = AVAILABLE_CLASSES.find((c) => c.id === targetClassScope)?.name || targetClassScope;
-          scopeTitle = `Kelas ${cName}`;
+          scopeTitle = `Kelas ${classLabel(targetClassScope)}`;
         }
       } else {
         // Coordinator
         classIds = [userClassId];
-        const cName = AVAILABLE_CLASSES.find((c) => c.id === userClassId)?.name || userClassId;
-        scopeTitle = `Kelas ${cName} (${userGender})`;
-      }
-
-      if (classIds.length === 0) {
-        toast.error("Tidak ada kelas yang dipilih");
-        return;
+        scopeTitle = `Kelas ${classLabel(userClassId)} (${userGender})`;
       }
 
       const genderParam = userRole === "coordinator" ? userGender : targetGender;
-
-      const toastId = toast.loading("Memproses rekapitulasi data absensi sholat...");
 
       const result = await getRangeAttendanceData({
         classIds,
@@ -135,10 +133,8 @@ export function ExportRangeDialog({
         endMonth,
       });
 
-      toast.dismiss(toastId);
-
       if (result.monthlySummaries.length === 0 && result.dailyAttendances.length === 0) {
-        toast.error("Tidak ada data absensi untuk rentang waktu yang dipilih");
+        setProblem("Belum ada absensi pada rentang ini. Pilih bulan, tahun, atau kelas lain.");
         return;
       }
 
@@ -152,269 +148,127 @@ export function ExportRangeDialog({
         allDates: result.allDates,
       });
 
-      toast.success("Laporan Excel (.xlsx) berhasil diunduh!");
+      toast.success("Laporan Excel diunduh");
       onOpenChange(false);
     } catch (err: any) {
       console.error("Export range error:", err);
-      toast.error("Gagal mendownload laporan: " + err.message);
+      setProblem("Laporan belum bisa dibuat. Periksa koneksi, lalu unduh lagi.");
     } finally {
       setIsExporting(false);
     }
   };
 
-  const availableClassesForSupervisor = supervisorClasses.length > 0
-    ? AVAILABLE_CLASSES.filter((c) => supervisorClasses.includes(c.id))
-    : AVAILABLE_CLASSES;
+  const scopeClasses =
+    userRole === "supervisor" && supervisorClasses.length > 0
+      ? AVAILABLE_CLASSES.filter((c) => supervisorClasses.includes(c.id))
+      : AVAILABLE_CLASSES;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl max-h-[90vh] flex flex-col p-0 overflow-hidden rounded-xl border border-border">
-        <DialogHeader className="p-5 pb-3 border-b border-border">
-          <DialogTitle className="text-lg font-bold text-foreground flex items-center gap-2">
-            <FileSpreadsheet className="h-5 w-5 text-emerald-600 shrink-0" />
-            Download Laporan Excel (.xlsx)
-          </DialogTitle>
-          <DialogDescription className="text-xs text-muted-foreground">
-            Pilih rentang bulan atau semester untuk menghasilkan rekap nilai sholat yang adil dan akurat.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {/* Preset Buttons */}
-          <div className="space-y-1.5">
-            <Label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-              <CalendarRange className="h-3.5 w-3.5 text-primary" />
-              Pilihan Cepat Rentang Waktu:
-            </Label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <Button
+    <Sheet
+      open={open}
+      onOpenChange={(next) => !isExporting && onOpenChange(next)}
+      title="Unduh laporan Excel"
+      description={
+        userRole === "coordinator"
+          ? `Kelas ${classLabel(userClassId)} ${genderLabel(userGender)}, nama urut abjad.`
+          : "Satu sheet untuk tiap kelas, nama urut abjad."
+      }
+    >
+      <SheetBody>
+        <fieldset>
+          <legend className="mb-1.5 text-sm font-medium">Rentang waktu</legend>
+          <div className="grid grid-cols-2 gap-2">
+            {PRESETS.map((p) => (
+              <button
+                key={p.key}
                 type="button"
-                variant={selectedPreset === "ganjil" ? "default" : "outline"}
-                size="sm"
-                onClick={() => applyPreset("ganjil")}
-                className="h-8 text-xs font-medium rounded-lg active:scale-[0.98] transition-transform"
+                aria-pressed={selectedPreset === p.key}
+                onClick={() => applyPreset(p.key)}
+                className={cn(
+                  "min-h-[4rem] touch-manipulation rounded-lg border px-3 py-2 text-left transition-colors duration-150",
+                  selectedPreset === p.key ? "border-primary bg-secondary ring-1 ring-primary" : "border-input hover:bg-accent"
+                )}
               >
-                Semester Ganjil
-              </Button>
-              <Button
-                type="button"
-                variant={selectedPreset === "genap" ? "default" : "outline"}
-                size="sm"
-                onClick={() => applyPreset("genap")}
-                className="h-8 text-xs font-medium rounded-lg active:scale-[0.98] transition-transform"
-              >
-                Semester Genap
-              </Button>
-              <Button
-                type="button"
-                variant={selectedPreset === "year" ? "default" : "outline"}
-                size="sm"
-                onClick={() => applyPreset("year")}
-                className="h-8 text-xs font-medium rounded-lg active:scale-[0.98] transition-transform"
-              >
-                1 Tahun Penuh
-              </Button>
-              <Button
-                type="button"
-                variant={selectedPreset === "current" ? "default" : "outline"}
-                size="sm"
-                onClick={() => applyPreset("current")}
-                className="h-8 text-xs font-medium rounded-lg active:scale-[0.98] transition-transform"
-              >
-                Bulan Ini
-              </Button>
-            </div>
+                <span className="block text-sm font-semibold">{p.label}</span>
+                <span className="block text-xs text-muted-foreground">{p.months}</span>
+              </button>
+            ))}
           </div>
+        </fieldset>
 
-          {/* Month Range & Year Selectors */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 bg-muted/40 rounded-xl border border-border/70">
-            <div className="space-y-1">
-              <Label className="text-[11px] font-medium text-muted-foreground">Dari Bulan</Label>
-              <Select value={String(startMonth)} onValueChange={handleStartMonthChange}>
-                <SelectTrigger className="h-8 text-xs rounded-lg bg-background">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="rounded-lg">
-                  {MONTH_NAMES.map((name, i) => (
-                    <SelectItem key={i + 1} value={String(i + 1)} className="text-xs">
-                      {name}
+        <div className="grid grid-cols-2 gap-3">
+          <Field id="export-start" label="Dari bulan">
+            <Select value={String(startMonth)} onValueChange={handleStartMonthChange}>
+              <SelectTrigger id="export-start"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {MONTH_NAMES.map((name, i) => (
+                  <SelectItem key={name} value={String(i + 1)}>{name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field id="export-end" label="Sampai bulan">
+            <Select value={String(endMonth)} onValueChange={handleEndMonthChange}>
+              <SelectTrigger id="export-end"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {MONTH_NAMES.map((name, i) => (
+                  <SelectItem key={name} value={String(i + 1)}>{name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field id="export-year" label="Tahun">
+            <Select value={String(year)} onValueChange={(v) => setYear(parseInt(v, 10))}>
+              <SelectTrigger id="export-year"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {Array.from({ length: 4 }, (_, i) => currentYear - 2 + i).map((y) => (
+                  <SelectItem key={y} value={String(y)}>{y}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          {userRole !== "coordinator" && (
+            <>
+              <Field id="export-gender" label="Kategori">
+                <Select value={targetGender} onValueChange={setTargetGender}>
+                  <SelectTrigger id="export-gender"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Semua</SelectItem>
+                    <SelectItem value="ikhwan">Ikhwan</SelectItem>
+                    <SelectItem value="akhwat">Akhwat</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field id="export-class" label="Kelas" className="col-span-2">
+                <Select value={targetClassScope} onValueChange={setTargetClassScope}>
+                  <SelectTrigger id="export-class"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">
+                      {userRole === "supervisor" ? "Semua kelas binaan" : "Semua kelas"} ({scopeClasses.length})
                     </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1">
-              <Label className="text-[11px] font-medium text-muted-foreground">Sampai Bulan</Label>
-              <Select value={String(endMonth)} onValueChange={handleEndMonthChange}>
-                <SelectTrigger className="h-8 text-xs rounded-lg bg-background">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="rounded-lg">
-                  {MONTH_NAMES.map((name, i) => (
-                    <SelectItem key={i + 1} value={String(i + 1)} className="text-xs">
-                      {name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1">
-              <Label className="text-[11px] font-medium text-muted-foreground">Tahun</Label>
-              <Select value={String(year)} onValueChange={(v) => setYear(parseInt(v, 10))}>
-                <SelectTrigger className="h-8 text-xs rounded-lg bg-background">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="rounded-lg">
-                  {Array.from({ length: 4 }, (_, i) => currentYear - 2 + i).map((y) => (
-                    <SelectItem key={y} value={String(y)} className="text-xs">
-                      {y}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          {/* Scope Filters (Role-based) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {userRole === "admin" && (
-              <>
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-medium text-foreground">Cakupan Kelas</Label>
-                  <Select value={targetClassScope} onValueChange={setTargetClassScope}>
-                    <SelectTrigger className="h-8 text-xs rounded-lg bg-background">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="rounded-lg">
-                      <SelectItem value="all" className="text-xs font-semibold">Semua Kelas (7A - 9H)</SelectItem>
-                      {AVAILABLE_CLASSES.map((cls) => (
-                        <SelectItem key={cls.id} value={cls.id} className="text-xs">
-                          Kelas {cls.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-medium text-foreground">Kategori Siswa</Label>
-                  <Select value={targetGender} onValueChange={setTargetGender}>
-                    <SelectTrigger className="h-8 text-xs rounded-lg bg-background">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="rounded-lg">
-                      <SelectItem value="all" className="text-xs">Semua (Ikhwan & Akhwat)</SelectItem>
-                      <SelectItem value="ikhwan" className="text-xs">Hanya Ikhwan</SelectItem>
-                      <SelectItem value="akhwat" className="text-xs">Hanya Akhwat</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </>
-            )}
-
-            {userRole === "supervisor" && (
-              <>
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-medium text-foreground">Cakupan Kelas</Label>
-                  <Select value={targetClassScope} onValueChange={setTargetClassScope}>
-                    <SelectTrigger className="h-8 text-xs rounded-lg bg-background">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="rounded-lg">
-                      <SelectItem value="all" className="text-xs font-semibold">Semua Kelas Binaan</SelectItem>
-                      {availableClassesForSupervisor.map((cls) => (
-                        <SelectItem key={cls.id} value={cls.id} className="text-xs">
-                          Kelas {cls.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-medium text-foreground">Kategori Siswa</Label>
-                  <Select value={targetGender} onValueChange={setTargetGender}>
-                    <SelectTrigger className="h-8 text-xs rounded-lg bg-background">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="rounded-lg">
-                      <SelectItem value="all" className="text-xs">Semua (Ikhwan & Akhwat)</SelectItem>
-                      <SelectItem value="ikhwan" className="text-xs">Hanya Ikhwan</SelectItem>
-                      <SelectItem value="akhwat" className="text-xs">Hanya Akhwat</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </>
-            )}
-
-            {userRole === "coordinator" && (
-              <div className="sm:col-span-2 p-3 bg-card border border-border rounded-lg text-xs space-y-1">
-                <span className="text-muted-foreground block text-[11px]">Kelas & Kategori Koordinator:</span>
-                <span className="font-semibold text-foreground">
-                  Kelas {AVAILABLE_CLASSES.find((c) => c.id === userClassId)?.name || userClassId} • {userGender === "ikhwan" ? "Ikhwan" : "Akhwat"}
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Rule Highlights */}
-          <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3.5 text-xs space-y-1.5 text-emerald-950">
-            <div className="flex items-center gap-1.5 font-semibold text-emerald-800">
-              <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
-              Ketentuan Perhitungan Nilai:
-            </div>
-            <ul className="space-y-1 text-[11px] text-emerald-800/90 pl-4 list-disc">
-              <li>
-                <strong>Sistem Rata-rata Adil:</strong> Rata-rata dihitung murni mengikuti rentang bulan yang dipilih berdasarkan sesi sholat yang benar-benar tercatat di sistem.
-              </li>
-              <li>
-                <strong>Siswa Haid Tetap Hadir:</strong> Siswi yang berhalangan haid dihitung hadir penuh tanpa mengurangi nilai.
-              </li>
-              <li>
-                <strong>Khusus Ikhwan di Hari Jum&apos;at:</strong> Tersedia kolom khusus <em>Nilai Sholat Jum&apos;at</em>.
-              </li>
-              <li>
-                <strong>Format Nilai:</strong> Angka murni (0–100) tanpa simbol %, memudahkan input langsung ke rapor siswa.
-              </li>
-            </ul>
-          </div>
+                    {scopeClasses.map((c) => (
+                      <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            </>
+          )}
         </div>
 
-        <DialogFooter className="p-4 bg-muted/20 border-t border-border flex items-center justify-between sm:justify-end gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => onOpenChange(false)}
-            disabled={isExporting}
-            className="rounded-lg text-xs h-8"
-          >
-            Batal
-          </Button>
-
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleDownload}
-            disabled={isExporting}
-            className="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs h-8 font-semibold shadow-xs active:scale-[0.98] transition-transform"
-          >
-            {isExporting ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
-                Mengunduh...
-              </>
-            ) : (
-              <>
-                <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5" />
-                Unduh Excel (.xlsx)
-              </>
-            )}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        <p className="text-sm text-muted-foreground">
+          Nilai 0–100 dihitung dari jadwal yang sudah diabsen pada rentang ini. Haid dihitung hadir, dan ikhwan
+          mendapat kolom khusus Jum&apos;at.
+        </p>
+        {problem && <p role="alert" className="text-sm font-medium text-destructive">{problem}</p>}
+      </SheetBody>
+      <SheetFooter>
+        <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isExporting}>Batal</Button>
+        <Button onClick={handleDownload} disabled={isExporting}>
+          {isExporting ? <Loader2 className="animate-spin" /> : <Download aria-hidden />}
+          {isExporting ? "Menyiapkan..." : "Unduh Excel"}
+        </Button>
+      </SheetFooter>
+    </Sheet>
   );
 }

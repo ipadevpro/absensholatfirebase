@@ -1,17 +1,28 @@
 "use client";
 
+import Image from "next/image";
 import { useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { MoonStar, AlertCircle, Loader2 } from "lucide-react";
+import { Field } from "@/components/shared/Field";
+import { PasswordInput } from "@/components/shared/PasswordInput";
+import { Loader2 } from "lucide-react";
+
+const WRONG_CREDENTIALS = {
+  title: "Email atau password salah",
+  help: "Periksa ejaannya, atau minta admin sekolah mengatur ulang password.",
+};
+const OFFLINE = {
+  title: "Tidak ada koneksi internet",
+  help: "Sambungkan perangkat ke internet, lalu coba lagi.",
+};
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<typeof WRONG_CREDENTIALS | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const { login } = useAuth();
   const router = useRouter();
@@ -19,118 +30,89 @@ export default function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
-    setError("");
+    setError(null);
     try {
       await login(email, password);
       router.push("/dashboard");
-    } catch (err) {
-      setError("Email atau password salah");
+    } catch (err: any) {
+      setError(err?.code === "auth/network-request-failed" ? OFFLINE : WRONG_CREDENTIALS);
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleEmailChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setEmail(e.target.value);
-    if (error) setError("");
-  };
-
-  const handlePasswordChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setPassword(e.target.value);
-    if (error) setError("");
-  };
-
   return (
-    <div className="bg-background min-h-dvh flex flex-col items-center justify-center p-4">
-      <div className="max-w-md w-full rounded-2xl border border-border/80 bg-card p-8 shadow-sm">
-        {/* Brand Header */}
-        <div className="flex flex-col items-center text-center mb-6">
-          <div className="h-12 w-12 rounded-2xl bg-emerald-100/80 text-emerald-800 border border-emerald-200/60 flex items-center justify-center shadow-sm mb-3">
-            <MoonStar className="h-6 w-6 text-emerald-800" />
-          </div>
-          <h1 className="font-semibold text-2xl tracking-tight text-foreground">
-            Absen Sholat
-          </h1>
-          <p className="text-xs text-muted-foreground font-medium mt-0.5">
-            SMP PGII 1 Bandung
-          </p>
-          <p className="text-xs text-muted-foreground/80 mt-2">
-            Masuk ke sistem presensi ibadah harian
-          </p>
+    <div className="flex min-h-dvh flex-col bg-primary">
+      <main className="flex flex-1 flex-col items-center justify-end sm:justify-center sm:p-6">
+        <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center text-white sm:flex-none sm:py-8">
+          <Image src="/icon-192.png" alt="" width={88} height={88} priority className="rounded-2xl" />
+          <h1 className="mt-4 text-3xl font-semibold leading-tight tracking-tight">Absen Sholat</h1>
+          <p className="mt-1 text-base text-white/85">SMP PGII 1 Bandung</p>
         </div>
 
-        {/* Login Form */}
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {error && (
-            <div 
-              id="login-error"
-              role="alert" 
-              aria-live="polite" 
-              className="bg-destructive/10 text-destructive border border-destructive/20 rounded-lg p-3 text-xs flex items-center gap-2"
-            >
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
+        <div className="w-full rounded-t-2xl bg-card p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] sm:max-w-sm sm:rounded-2xl sm:pb-6">
+          <p className="mb-5 text-base text-muted-foreground">Masuk ke sistem presensi ibadah harian</p>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="email" className="text-xs font-medium text-foreground/80">
-              Email
-            </Label>
-            <Input
-              id="email"
-              type="email"
-              value={email}
-              onChange={handleEmailChange}
-              required
-              disabled={isLoading}
-              autoComplete="email"
-              aria-invalid={!!error}
-              aria-describedby={error ? "login-error" : undefined}
-              placeholder="nama@sekolah.sch.id"
-              className="rounded-lg border-input bg-background/50 focus:bg-background focus:ring-2 focus:ring-primary/20 text-sm"
-            />
-          </div>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <Field id="email" label="Email">
+              <Input
+                id="email"
+                type="email"
+                inputMode="email"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setError(null);
+                }}
+                required
+                disabled={isLoading}
+                autoComplete="username"
+                autoCapitalize="none"
+                aria-invalid={!!error}
+                aria-describedby={error ? "login-error" : undefined}
+                placeholder="nama@sekolah.sch.id"
+              />
+            </Field>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="password" className="text-xs font-medium text-foreground/80">
-              Password
-            </Label>
-            <Input
-              id="password"
-              type="password"
-              value={password}
-              onChange={handlePasswordChange}
-              required
-              minLength={6}
-              disabled={isLoading}
-              autoComplete="current-password"
-              aria-invalid={!!error}
-              aria-describedby={error ? "login-error" : undefined}
-              placeholder="••••••••"
-              className="rounded-lg border-input bg-background/50 focus:bg-background focus:ring-2 focus:ring-primary/20 text-sm"
-            />
-          </div>
+            <Field id="password" label="Password">
+              <PasswordInput
+                id="password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setError(null);
+                }}
+                required
+                minLength={6}
+                disabled={isLoading}
+                autoComplete="current-password"
+                aria-invalid={!!error}
+                aria-describedby={error ? "login-error" : undefined}
+              />
+            </Field>
 
-          <Button
-            type="submit"
-            disabled={isLoading}
-            className="w-full rounded-lg bg-primary text-primary-foreground font-medium h-10 hover:bg-primary/90 transition-all flex items-center justify-center gap-2 shadow-sm mt-2"
-          >
-            {isLoading ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Memproses...</span>
-              </>
-            ) : (
-              <span>Masuk</span>
+            {error && (
+              <div id="login-error" role="alert" className="text-sm text-destructive">
+                <p className="font-semibold">{error.title}</p>
+                <p>{error.help}</p>
+              </div>
             )}
-          </Button>
-        </form>
-      </div>
 
-      {/* Footer Attribution */}
-      <footer className="text-xs text-muted-foreground/60 text-center mt-6">
+            <Button type="submit" size="lg" disabled={isLoading} className="w-full">
+              {isLoading ? (
+                <>
+                  <Loader2 className="animate-spin" />
+                  <span>Memproses...</span>
+                </>
+              ) : (
+                <span>Masuk</span>
+              )}
+            </Button>
+          </form>
+        </div>
+      </main>
+
+      <footer className="bg-card px-6 pb-4 text-center text-xs text-muted-foreground sm:bg-transparent sm:pt-2 sm:text-white/80">
         Dikembangkan oleh Devi Saidulloh, S.Pd., Gr.
       </footer>
     </div>

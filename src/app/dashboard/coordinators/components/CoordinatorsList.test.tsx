@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import CoordinatorsList from "./CoordinatorsList";
+import { deleteCoordinator } from "@/lib/db/coordinators";
 import { Coordinator } from "@/types";
 
 vi.mock("@/lib/db/coordinators", () => ({
@@ -41,44 +42,34 @@ describe("CoordinatorsList", () => {
     },
   ];
 
-  it("renders 4 table row skeletons when loading is true", () => {
-    const { container } = render(
-      <CoordinatorsList initialCoordinators={[]} loading={true} />
-    );
-
-    // Table header should be rendered
-    expect(screen.getByText("Nama")).toBeDefined();
-    expect(screen.getByText("Kategori")).toBeDefined();
-    expect(screen.getByText("Kelas")).toBeDefined();
-    expect(screen.getByText("UID")).toBeDefined();
-    expect(screen.getByText("Aksi")).toBeDefined();
-
-    // Tambah Koordinator button should be visible
-    expect(screen.getByText("Tambah Koordinator")).toBeDefined();
-
-    // Skeletons should be present
-    const skeletons = container.querySelectorAll(".animate-pulse");
-    expect(skeletons.length).toBeGreaterThan(0);
-
-    // Empty state and data should not be visible
-    expect(screen.queryByText("Belum ada koordinator terdaftar.")).toBeNull();
-    expect(screen.queryByText("Ustadz Ali")).toBeNull();
+  it("renders skeleton rows while loading", () => {
+    const { container } = render(<CoordinatorsList initialCoordinators={[]} loading />);
+    expect(screen.getByRole("button", { name: "Tambah koordinator" })).toBeDefined();
+    expect(container.querySelectorAll(".animate-pulse").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Belum ada koordinator")).toBeNull();
   });
 
-  it("renders empty state when not loading and coordinators array is empty", () => {
-    render(<CoordinatorsList initialCoordinators={[]} loading={false} />);
-
-    expect(screen.getByText("Belum ada koordinator terdaftar.")).toBeDefined();
+  it("renders an empty state with one way forward", () => {
+    render(<CoordinatorsList initialCoordinators={[]} />);
+    expect(screen.getByText("Belum ada koordinator")).toBeDefined();
+    expect(screen.getAllByRole("button", { name: "Tambah koordinator" })).toHaveLength(1);
   });
 
-  it("renders coordinators when data is provided", () => {
-    render(
-      <CoordinatorsList initialCoordinators={mockCoordinators} loading={false} />
-    );
-
+  it("finds coordinators by name or class", () => {
+    render(<CoordinatorsList initialCoordinators={mockCoordinators} />);
     expect(screen.getByText("Ustadz Ali")).toBeDefined();
+    fireEvent.change(screen.getByLabelText("Cari koordinator"), { target: { value: "7-B" } });
+    expect(screen.queryByText("Ustadz Ali")).toBeNull();
     expect(screen.getByText("Ustadzah Fatimah")).toBeDefined();
-    expect(screen.getByText("uid-coord-1")).toBeDefined();
-    expect(screen.getByText("uid-coord-2")).toBeDefined();
+  });
+
+  it("names the coordinator before deleting", async () => {
+    render(<CoordinatorsList initialCoordinators={mockCoordinators} />);
+    fireEvent.click(screen.getByRole("button", { name: "Hapus koordinator Ustadz Ali" }));
+    expect(screen.getByRole("alertdialog", { name: "Hapus koordinator Ustadz Ali?" })).toBeDefined();
+    expect(deleteCoordinator).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Hapus koordinator" }));
+    await waitFor(() => expect(deleteCoordinator).toHaveBeenCalledWith("coord-1"));
+    await waitFor(() => expect(screen.queryByText("Ustadz Ali")).toBeNull());
   });
 });

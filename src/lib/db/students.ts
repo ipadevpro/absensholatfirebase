@@ -14,6 +14,11 @@ import { Student } from "@/types";
 
 const STUDENTS_COLLECTION = "students";
 
+// Firestore menolak field bernilai undefined (mis. NIS yang dikosongkan)
+function withoutUndefined<T extends object>(data: T): T {
+  return Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined)) as T;
+}
+
 export async function getStudentsByClass(classId: string): Promise<Student[]> {
   const q = query(collection(db, STUDENTS_COLLECTION), where("classId", "==", classId));
   const snapshot = await getDocs(q);
@@ -29,14 +34,14 @@ export async function getAllStudents(): Promise<Student[]> {
 
 export async function addStudent(student: Omit<Student, "id" | "createdAt">): Promise<string> {
   const docRef = await addDoc(collection(db, STUDENTS_COLLECTION), {
-    ...student,
+    ...withoutUndefined(student),
     createdAt: new Date(),
   });
   return docRef.id;
 }
 
 export async function updateStudent(id: string, data: Partial<Student>): Promise<void> {
-  await updateDoc(doc(db, STUDENTS_COLLECTION, id), data);
+  await updateDoc(doc(db, STUDENTS_COLLECTION, id), withoutUndefined(data));
 }
 
 export async function deleteStudent(id: string): Promise<void> {

@@ -5,96 +5,51 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { StudentList } from "./StudentList";
 import { Student } from "@/types";
 
+const students: Student[] = [
+  { id: "student-1", name: "Ahmad Fauzi", classId: "7a", gender: "ikhwan", createdAt: new Date() },
+  { id: "student-2", name: "Siti Aisyah", classId: "7a", gender: "akhwat", createdAt: new Date() },
+];
+
+const setup = (props: Partial<React.ComponentProps<typeof StudentList>> = {}) => {
+  const handlers = {
+    onSelectionChange: vi.fn(),
+    onEdit: vi.fn(),
+    onDelegate: vi.fn(),
+    onDelete: vi.fn(),
+    onClearFilters: vi.fn(),
+  };
+  const view = render(<StudentList students={students} selectedIds={[]} {...handlers} {...props} />);
+  return { ...handlers, ...view };
+};
+
 describe("StudentList", () => {
-  const mockStudents: Student[] = [
-    {
-      id: "student-1",
-      name: "Ahmad Fauzi",
-      classId: "7a",
-      gender: "ikhwan",
-      createdAt: new Date(),
-    },
-    {
-      id: "student-2",
-      name: "Siti Aisyah",
-      classId: "7a",
-      gender: "akhwat",
-      createdAt: new Date(),
-    },
-  ];
-
-  it("renders 5 student card skeletons when loading is true", () => {
-    const { container } = render(
-      <StudentList
-        students={[]}
-        loading={true}
-        onEdit={vi.fn()}
-        onDelete={vi.fn()}
-        onDelegate={vi.fn()}
-        selectedIds={[]}
-        onToggleSelect={vi.fn()}
-      />
-    );
-
-    // Skeletons should be present
-    const skeletons = container.querySelectorAll(".animate-pulse");
-    expect(skeletons.length).toBeGreaterThan(0);
-
-    // Should not render empty state or student names
-    expect(screen.queryByText("Siswa Tidak Ditemukan")).toBeNull();
-    expect(screen.queryByText("Ahmad Fauzi")).toBeNull();
+  it("renders skeleton rows while loading", () => {
+    const { container } = setup({ students: [], loading: true });
+    expect(container.querySelectorAll(".animate-pulse").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Tidak ada siswa yang cocok")).toBeNull();
   });
 
-  it("renders empty state when not loading and students array is empty", () => {
-    render(
-      <StudentList
-        students={[]}
-        loading={false}
-        onEdit={vi.fn()}
-        onDelete={vi.fn()}
-        onDelegate={vi.fn()}
-        selectedIds={[]}
-        onToggleSelect={vi.fn()}
-      />
-    );
-
-    expect(screen.getByText("Siswa Tidak Ditemukan")).toBeDefined();
+  it("offers to clear filters when nothing matches", () => {
+    const { onClearFilters } = setup({ students: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Hapus filter" }));
+    expect(onClearFilters).toHaveBeenCalled();
   });
 
-  it("renders student cards and triggers onEdit, onDelete, onDelegate, onToggleSelect", () => {
-    const onEdit = vi.fn();
-    const onDelete = vi.fn();
-    const onDelegate = vi.fn();
-    const onToggleSelect = vi.fn();
+  it("names the student in every row action and passes that student on", () => {
+    const { onEdit, onDelegate, onDelete } = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Jadikan Ahmad Fauzi koordinator" }));
+    expect(onDelegate).toHaveBeenCalledWith(students[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Ubah Siti Aisyah" }));
+    expect(onEdit).toHaveBeenCalledWith(students[1]);
+    fireEvent.click(screen.getByRole("button", { name: "Hapus Ahmad Fauzi" }));
+    expect(onDelete).toHaveBeenCalledWith([students[0]]);
+  });
 
-    render(
-      <StudentList
-        students={mockStudents}
-        loading={false}
-        onEdit={onEdit}
-        onDelete={onDelete}
-        onDelegate={onDelegate}
-        selectedIds={["student-1"]}
-        onToggleSelect={onToggleSelect}
-      />
-    );
-
-    expect(screen.getByText("Ahmad Fauzi")).toBeDefined();
-    expect(screen.getByText("Siti Aisyah")).toBeDefined();
-
-    // Delegate button
-    const delegateButtons = screen.getAllByTitle("Delegasikan Koordinator");
-    fireEvent.click(delegateButtons[0]);
-    expect(onDelegate).toHaveBeenCalledWith(mockStudents[0]);
-
-    // Edit button
-    const editButtons = screen.getAllByTitle("Edit Data");
-    fireEvent.click(editButtons[0]);
-    expect(onEdit).toHaveBeenCalledWith(mockStudents[0]);
-
-    // Delete button
-    const deleteButtons = screen.getAllByTitle("Hapus Siswa");
-    fireEvent.click(deleteButtons[0]);
-    expect(onDelete).toHaveBeenCalledWith("student-1");
+  it("selects rows and deletes only the selected ones", () => {
+    const { onSelectionChange, onDelete } = setup({ selectedIds: ["student-2"] });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Pilih Ahmad Fauzi" }));
+    expect(onSelectionChange).toHaveBeenCalledWith(["student-2", "student-1"]);
+    fireEvent.click(screen.getByRole("button", { name: "Hapus 1 siswa" }));
+    expect(onDelete).toHaveBeenCalledWith([students[1]]);
   });
 });

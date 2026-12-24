@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import SupervisorsList from "./SupervisorsList";
 import { Supervisor } from "@/types";
 
@@ -44,44 +44,35 @@ describe("SupervisorsList", () => {
     },
   ];
 
-  it("renders table row skeletons when loading is true", () => {
-    const { container } = render(
-      <SupervisorsList initialSupervisors={[]} loading={true} />
-    );
-
-    // Table headers should be rendered
-    expect(screen.getAllByText("Nama")[0]).toBeDefined();
-    expect(screen.getAllByText("Email")[0]).toBeDefined();
-    expect(screen.getAllByText("Password")[0]).toBeDefined();
-    expect(screen.getAllByText("Kelas Binaan")[0]).toBeDefined();
-
-    // Buttons should be visible
-    expect(screen.getByText("Tambah Pembina")).toBeDefined();
-    expect(screen.getByText("Cetak Akun (PDF)")).toBeDefined();
-
-    // Skeletons should be present
-    const skeletons = container.querySelectorAll(".animate-pulse");
-    expect(skeletons.length).toBeGreaterThan(0);
-
-    // Empty state and data should not be visible
-    expect(screen.queryByText("Belum ada data pembina.")).toBeNull();
-    expect(screen.queryByText("Drs. H. Mulyadi")).toBeNull();
+  it("renders skeleton rows while loading", () => {
+    const { container } = render(<SupervisorsList initialSupervisors={[]} loading />);
+    expect(screen.getByRole("button", { name: "Tambah pembina" })).toBeDefined();
+    expect(container.querySelectorAll(".animate-pulse").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Belum ada pembina")).toBeNull();
   });
 
-  it("renders empty state when not loading and supervisors array is empty", () => {
-    render(<SupervisorsList initialSupervisors={[]} loading={false} />);
-
-    expect(screen.getByText("Belum ada data pembina.")).toBeDefined();
+  it("renders an empty state", () => {
+    render(<SupervisorsList initialSupervisors={[]} />);
+    expect(screen.getByText("Belum ada pembina")).toBeDefined();
   });
 
-  it("renders supervisors when data is provided", () => {
-    render(
-      <SupervisorsList initialSupervisors={mockSupervisors} loading={false} />
-    );
+  it("lists supervisors and keeps passwords hidden until asked", () => {
+    render(<SupervisorsList initialSupervisors={mockSupervisors} />);
+    // Nama & email tampil di daftar dan di lembar cetak
+    expect(screen.getAllByText("Drs. H. Mulyadi")).toHaveLength(2);
+    expect(screen.getAllByText("nurhasanah@pgii.sch.id")).toHaveLength(2);
+    expect(screen.getByText("Kelas 7-A, 7-B")).toBeDefined();
 
-    expect(screen.getAllByText("Drs. H. Mulyadi").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Hj. Nurhasanah, S.Pd").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("mulyadi@pgii.sch.id").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("nurhasanah@pgii.sch.id").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("password123")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Lihat password" }));
+    expect(screen.getAllByText("password123")).toHaveLength(2);
+  });
+
+  it("explains a password that is too short instead of blocking the button", () => {
+    render(<SupervisorsList initialSupervisors={mockSupervisors} />);
+    fireEvent.click(screen.getByRole("button", { name: "Ganti password Drs. H. Mulyadi" }));
+    fireEvent.change(screen.getByLabelText("Password baru"), { target: { value: "abc" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan password" }));
+    expect(screen.getByText("Password perlu minimal 6 karakter.")).toBeDefined();
   });
 });

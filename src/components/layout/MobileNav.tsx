@@ -1,105 +1,106 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { cn } from "@/lib/utils";
-import { 
-  LayoutDashboard, 
-  ClipboardCheck, 
-  BarChart3, 
-  Users,
-  UserCog,
-  LogOut
-} from "lucide-react";
+import { useState } from "react";
+import { usePathname } from "next/navigation";
+import { CircleUserRound, LogOut, Menu } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import { cn } from "@/lib/utils";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { ADMIN_NAV, MAIN_NAV, ROLE_LABELS } from "./navigation";
+import { LogoutConfirm } from "./LogoutConfirm";
+
+const itemClass =
+  "flex h-14 flex-1 flex-col items-center justify-center gap-1 rounded-lg text-xs font-medium touch-manipulation";
+const rowClass =
+  "flex h-12 w-full items-center gap-3 rounded-lg px-3 text-base font-medium hover:bg-accent touch-manipulation";
 
 export function MobileNav() {
   const pathname = usePathname();
-  const router = useRouter();
-  const { role, logout } = useAuth();
+  const { user, profile, role } = useAuth();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmLogout, setConfirmLogout] = useState(false);
 
-  const handleLogout = async () => {
-    await logout();
-    router.push("/login");
-  };
-
-  const allMenuItems = [
-    { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, roles: ["admin", "coordinator", "supervisor"] },
-    { href: "/dashboard/attendance", label: "Absensi", icon: ClipboardCheck, roles: ["admin", "coordinator", "supervisor"] },
-    { href: "/dashboard/reports", label: "Laporan", icon: BarChart3, roles: ["admin", "coordinator", "supervisor"] },
-    { href: "/dashboard/students", label: "Siswa", icon: Users, roles: ["admin"] },
-    { href: "/dashboard/coordinators", label: "Koordinator", icon: UserCog, roles: ["admin"] },
-    { href: "/dashboard/supervisors", label: "Pembina", icon: UserCog, roles: ["admin"] },
-  ];
-
-  const menuItems = allMenuItems.filter(item => role && item.roles.includes(role));
+  const isAdmin = role === "admin";
+  const menuActive = isAdmin && ADMIN_NAV.some((item) => item.href === pathname);
+  const MenuIcon = isAdmin ? Menu : CircleUserRound;
 
   return (
-    <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-background/95 backdrop-blur-xl border-t border-border px-3 pt-1.5 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] flex justify-around items-center z-50 shadow-lg">
-      {menuItems.map((item) => {
-        const Icon = item.icon;
-        const isActive = pathname === item.href;
+    <nav
+      aria-label="Menu utama"
+      className="fixed inset-x-0 bottom-0 z-40 flex h-[calc(4rem+env(safe-area-inset-bottom,0px))] items-start gap-1 border-t border-border bg-card px-2 pt-1 md:hidden"
+    >
+      {MAIN_NAV.map(({ href, label, icon: Icon }) => {
+        const isActive = pathname === href;
         return (
           <Link
-            key={item.href}
-            href={item.href}
+            key={href}
+            href={href}
             aria-current={isActive ? "page" : undefined}
-            className={cn(
-              "relative flex flex-col items-center justify-center min-w-[48px] min-h-[48px] p-2 rounded-xl transition-transform active:scale-95",
-              isActive
-                ? "text-emerald-800 bg-emerald-100/80 font-semibold"
-                : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-            )}
-            title={item.label}
-            aria-label={item.label}
+            className={cn(itemClass, isActive ? "bg-secondary text-primary" : "text-muted-foreground")}
           >
-            <Icon className={cn("h-5 w-5", isActive ? "text-emerald-700" : "text-muted-foreground")} />
-            {isActive && (
-              <span className="absolute bottom-1 w-1.5 h-1.5 rounded-full bg-emerald-600" />
-            )}
+            <Icon className="h-5 w-5" aria-hidden />
+            {label}
           </Link>
         );
       })}
+      <button
+        type="button"
+        onClick={() => setMenuOpen(true)}
+        aria-haspopup="dialog"
+        className={cn(itemClass, menuActive ? "bg-secondary text-primary" : "text-muted-foreground")}
+      >
+        <MenuIcon className="h-5 w-5" aria-hidden />
+        {isAdmin ? "Lainnya" : "Akun"}
+      </button>
 
-      <AlertDialog>
-        <AlertDialogTrigger asChild>
-          <button
-            className="flex flex-col items-center justify-center min-w-[48px] min-h-[48px] p-2 rounded-xl text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-transform active:scale-95"
-            title="Keluar"
-            aria-label="Keluar"
-          >
-            <LogOut className="h-5 w-5" />
-          </button>
-        </AlertDialogTrigger>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Konfirmasi Keluar</AlertDialogTitle>
-            <AlertDialogDescription>
-              Apakah Anda yakin ingin keluar dari aplikasi Absen Sholat?
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Batal</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleLogout}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              Keluar
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <Dialog open={menuOpen} onOpenChange={setMenuOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{profile?.name || user?.email?.split("@")[0] || "Akun"}</DialogTitle>
+            <DialogDescription>
+              {role ? ROLE_LABELS[role] : "Peran belum terdaftar"}
+              {user?.email ? ` · ${user.email}` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="-mx-2 space-y-1">
+            {isAdmin &&
+              ADMIN_NAV.map(({ href, label, icon: Icon }) => (
+                <li key={href}>
+                  <Link
+                    href={href}
+                    onClick={() => setMenuOpen(false)}
+                    aria-current={pathname === href ? "page" : undefined}
+                    className={cn(rowClass, pathname === href && "bg-secondary text-primary")}
+                  >
+                    <Icon className="h-5 w-5 text-muted-foreground" aria-hidden />
+                    {label}
+                  </Link>
+                </li>
+              ))}
+            <li className={cn(isAdmin && "border-t border-border pt-1")}>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setConfirmLogout(true);
+                }}
+                className={cn(rowClass, "text-destructive")}
+              >
+                <LogOut className="h-5 w-5" aria-hidden />
+                Keluar
+              </button>
+            </li>
+          </ul>
+        </DialogContent>
+      </Dialog>
+      <LogoutConfirm open={confirmLogout} onClose={() => setConfirmLogout(false)} />
     </nav>
   );
 }

@@ -1,36 +1,17 @@
 "use client";
 
 import { useState } from "react";
+import { Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
-import { Gender } from "@/types";
-import { AVAILABLE_CLASSES } from "@/lib/constants";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetBody, SheetFooter } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
-import { Plus, Trash2, Loader2, AlertCircle, ClipboardPaste, Table as TableIcon } from "lucide-react";
+import { Field } from "@/components/shared/Field";
+import { AVAILABLE_CLASSES } from "@/lib/constants";
 import { addStudent } from "@/lib/db/students";
+import { Gender } from "@/types";
 
 interface BulkStudentRow {
   id: string;
@@ -42,30 +23,31 @@ interface BulkStudentRow {
 
 interface BulkStudentDialogProps {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onClose: () => void;
   onSuccess: () => void;
-  defaultClassId?: string;
+  defaultClassId: string;
 }
 
-export function BulkStudentDialog({
-  open,
-  onOpenChange,
-  onSuccess,
-  defaultClassId,
-}: BulkStudentDialogProps) {
-  const [mode, setMode] = useState<"table" | "paste">("table");
+// Disimpan bertahap agar daftar panjang tidak membanjiri jaringan
+const CHUNK_SIZE = 25;
+
+const emptyRow = (classId: string): BulkStudentRow => ({
+  id: Math.random().toString(),
+  nis: "",
+  name: "",
+  classId,
+  gender: "ikhwan",
+});
+
+export function BulkStudentDialog({ open, onClose, onSuccess, defaultClassId }: BulkStudentDialogProps) {
+  const [mode, setMode] = useState<"table" | "paste">("paste");
   const [pasteContent, setPasteContent] = useState("");
-  const [rows, setRows] = useState<BulkStudentRow[]>([
-    { id: Math.random().toString(), nis: "", name: "", classId: defaultClassId || "", gender: "ikhwan" },
-  ]);
+  const [rows, setRows] = useState<BulkStudentRow[]>([emptyRow(defaultClassId)]);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const addRow = () => {
-    setRows([
-      ...rows,
-      { id: Math.random().toString(), name: "", classId: defaultClassId || "", gender: "ikhwan" },
-    ]);
+    setRows([...rows, emptyRow(defaultClassId)]);
   };
 
   const removeRow = (id: string) => {
@@ -74,6 +56,7 @@ export function BulkStudentDialog({
   };
 
   const updateRow = (id: string, field: keyof BulkStudentRow, value: string) => {
+    setError(null);
     setRows(
       rows.map((row) => (row.id === id ? { ...row, [field]: value } : row))
     );
@@ -81,7 +64,7 @@ export function BulkStudentDialog({
 
   const handlePasteProcess = () => {
     if (!pasteContent.trim()) {
-      toast.error("Silakan tempel data dari Excel terlebih dahulu");
+      setError("Tempel daftar siswa dari Excel.");
       return;
     }
 
@@ -136,232 +119,180 @@ export function BulkStudentDialog({
     setRows(newRows);
     setMode("table");
     setPasteContent("");
-    toast.success(`Berhasil memproses ${newRows.length} baris. Silakan periksa kembali.`);
+  };
+
+  const reset = () => {
+    setMode("paste");
+    setRows([emptyRow(defaultClassId)]);
+    setError(null);
   };
 
   const handleSave = async () => {
-    const invalidRows = rows.filter((row) => !row.name || !row.classId);
-    if (invalidRows.length > 0) {
-      const msg = "Mohon lengkapi nama dan kelas untuk semua baris.";
-      setError(msg);
-      toast.error(msg);
+    const incomplete = rows.find((row) => !row.name.trim() || !row.classId);
+    if (incomplete) {
+      setError("Isi nama dan kelas di setiap baris, atau hapus baris yang kosong.");
+      document.getElementById(`${incomplete.id}-name`)?.focus();
       return;
     }
 
     setIsSaving(true);
     setError(null);
-
-    try {
-      // Chunk processing to avoid overwhelming Firebase/Network if 350+
-      const chunkSize = 25;
-      for (let i = 0; i < rows.length; i += chunkSize) {
-        const chunk = rows.slice(i, i + chunkSize);
-        await Promise.all(chunk.map(row => 
+    // Baris yang gagal ditinggal di daftar, jadi menyimpan ulang tidak menggandakan yang sudah masuk
+    const failedRows: BulkStudentRow[] = [];
+    for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
+      const chunk = rows.slice(i, i + CHUNK_SIZE);
+      const results = await Promise.allSettled(
+        chunk.map((row) =>
           addStudent({
-            name: row.name,
-            nis: row.nis?.trim() ? row.nis.trim() : undefined,
+            name: row.name.trim(),
+            nis: row.nis?.trim() || undefined,
             classId: row.classId,
             gender: row.gender,
           })
-        ));
-      }
-      
-      onSuccess();
-      onOpenChange(false);
-      setRows([{ id: Math.random().toString(), nis: "", name: "", classId: "", gender: "ikhwan" }]);
-    } catch (err: any) {
-      console.error("Bulk add error:", err);
-      const msg = "Terjadi kesalahan saat menyimpan data.";
-      setError(msg);
-      toast.error(msg);
-    } finally {
-      setIsSaving(false);
+        )
+      );
+      results.forEach((result, j) => result.status === "rejected" && failedRows.push(chunk[j]));
     }
+    setIsSaving(false);
+
+    const savedCount = rows.length - failedRows.length;
+    if (savedCount > 0) {
+      onSuccess();
+      toast.success(`${savedCount} siswa ditambahkan`);
+    }
+    if (failedRows.length > 0) {
+      setRows(failedRows);
+      setError(`${failedRows.length} siswa belum tersimpan. Periksa koneksi, lalu simpan lagi.`);
+      return;
+    }
+    reset();
+    onClose();
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-4xl max-h-[90vh] flex flex-col p-0 overflow-hidden rounded-xl border border-border">
-        <div className="p-5 pb-2 border-b border-border">
-          <DialogHeader>
-            <DialogTitle className="text-xl font-bold tracking-tight text-foreground">Bulk Tambah Siswa</DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground">
-              Tambahkan banyak siswa sekaligus dengan mengisi tabel atau menempel data langsung dari spreadsheet (Excel).
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="flex gap-2 mt-4">
-            <Button 
-              variant={mode === "table" ? "default" : "outline"} 
-              size="sm" 
-              onClick={() => setMode("table")}
-              className="rounded-lg h-8 text-xs font-medium active:scale-[0.97] touch-manipulation"
-            >
-              <TableIcon size={14} className="mr-1.5" /> Mode Tabel
+    <Sheet
+      open={open}
+      onOpenChange={(next) => !next && !isSaving && onClose()}
+      title="Tambah banyak siswa"
+      description={mode === "paste" ? "Salin daftar dari Excel, lalu tempel di sini." : `Periksa ${rows.length} siswa sebelum disimpan.`}
+      className={mode === "paste" ? "sm:max-w-xl" : "sm:max-w-3xl"}
+    >
+      <SheetBody>
+        {mode === "paste" ? (
+          <Field
+            id="student-paste"
+            label="Daftar siswa"
+            hint="Urutan kolom: nama, kelas, kategori (L/P atau Ikhwan/Akhwat). NIS boleh ditambahkan di depan nama."
+            error={error}
+          >
+            <Textarea
+              id="student-paste"
+              value={pasteContent}
+              onChange={(e) => {
+                setPasteContent(e.target.value);
+                setError(null);
+              }}
+              placeholder={"Ahmad Fauzi\t7-A\tIkhwan\nSiti Aisyah\t7-A\tAkhwat"}
+              aria-invalid={!!error}
+              aria-describedby={error ? "student-paste-error" : "student-paste-hint"}
+              className="h-56"
+            />
+          </Field>
+        ) : (
+          <>
+            <ul className="space-y-4 sm:space-y-2">
+              {rows.map((row, index) => (
+                <li
+                  key={row.id}
+                  className="grid grid-cols-2 items-end gap-2 border-b border-border pb-4 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_6rem_7.5rem_auto] sm:border-0 sm:pb-0"
+                >
+                  <CellLabel id={`${row.id}-name`} label="Nama" index={index} className="col-span-2 sm:col-span-1">
+                    <Input id={`${row.id}-name`} value={row.name} onChange={(e) => updateRow(row.id, "name", e.target.value)} autoComplete="off" />
+                  </CellLabel>
+                  <CellLabel id={`${row.id}-nis`} label="NIS (opsional)" index={index} className="col-span-2 sm:col-span-1">
+                    <Input id={`${row.id}-nis`} value={row.nis || ""} onChange={(e) => updateRow(row.id, "nis", e.target.value)} inputMode="numeric" autoComplete="off" />
+                  </CellLabel>
+                  <CellLabel id={`${row.id}-class`} label="Kelas" index={index}>
+                    <Select value={row.classId} onValueChange={(v) => updateRow(row.id, "classId", v)}>
+                      <SelectTrigger id={`${row.id}-class`}><SelectValue placeholder="Pilih" /></SelectTrigger>
+                      <SelectContent>
+                        {AVAILABLE_CLASSES.map((c) => (
+                          <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </CellLabel>
+                  <CellLabel id={`${row.id}-gender`} label="Kategori" index={index}>
+                    <Select value={row.gender} onValueChange={(v) => updateRow(row.id, "gender", v)}>
+                      <SelectTrigger id={`${row.id}-gender`}><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="ikhwan">Ikhwan</SelectItem>
+                        <SelectItem value="akhwat">Akhwat</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </CellLabel>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => removeRow(row.id)}
+                    disabled={rows.length === 1}
+                    aria-label={`Hapus baris ${index + 1}`}
+                    className="col-span-2 text-destructive hover:bg-destructive/10 hover:text-destructive sm:col-span-1"
+                  >
+                    Hapus
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            <Button type="button" variant="outline" onClick={addRow}>
+              <Plus aria-hidden />
+              Tambah baris
             </Button>
-            <Button 
-              variant={mode === "paste" ? "default" : "outline"} 
-              size="sm" 
-              onClick={() => setMode("paste")}
-              className="rounded-lg h-8 text-xs font-medium active:scale-[0.97] touch-manipulation"
-            >
-              <ClipboardPaste size={14} className="mr-1.5" /> Tempel dari Excel
+            {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
+          </>
+        )}
+      </SheetBody>
+      <SheetFooter>
+        {mode === "paste" ? (
+          <>
+            <Button variant="outline" onClick={() => { setError(null); setMode("table"); }}>Ketik manual</Button>
+            <Button onClick={handlePasteProcess}>Periksa daftar</Button>
+          </>
+        ) : (
+          <>
+            <Button variant="outline" onClick={reset} disabled={isSaving}>Tempel ulang</Button>
+            <Button onClick={handleSave} disabled={isSaving}>
+              {isSaving && <Loader2 className="animate-spin" />}
+              Simpan {rows.length} siswa
             </Button>
-          </div>
-        </div>
+          </>
+        )}
+      </SheetFooter>
+    </Sheet>
+  );
+}
 
-        <div className="flex-1 overflow-auto p-5">
-          {error && (
-            <div className="bg-destructive/10 text-destructive text-xs p-3 rounded-lg border border-destructive/20 flex items-center gap-2 mb-4">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <p>{error}</p>
-            </div>
-          )}
-
-          {mode === "table" ? (
-            <div className="border border-border rounded-xl overflow-hidden bg-card shadow-sm">
-              <div className="overflow-x-auto">
-                <Table className="min-w-[500px]">
-                  <TableHeader className="bg-muted/50">
-                    <TableRow className="border-border hover:bg-transparent">
-                      <TableHead className="w-[20%] text-xs font-semibold text-foreground">NIS</TableHead>
-                      <TableHead className="w-[35%] text-xs font-semibold text-foreground">Nama Lengkap</TableHead>
-                      <TableHead className="w-[20%] text-xs font-semibold text-foreground">Kelas</TableHead>
-                      <TableHead className="w-[15%] text-xs font-semibold text-foreground">Kategori</TableHead>
-                      <TableHead className="w-[10%] text-center text-xs font-semibold text-foreground">Aksi</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {rows.map((row) => (
-                      <TableRow key={row.id} className="border-border hover:bg-muted/30">
-                        <TableCell className="p-2">
-                          <Input
-                            placeholder="NIS (opsional)"
-                            value={row.nis || ""}
-                            onChange={(e) => updateRow(row.id, "nis", e.target.value)}
-                            className="h-8 text-xs rounded-lg border-input bg-background font-mono"
-                          />
-                        </TableCell>
-                        <TableCell className="p-2">
-                          <Input
-                            placeholder="Nama Siswa"
-                            value={row.name}
-                            onChange={(e) => updateRow(row.id, "name", e.target.value)}
-                            className="h-8 text-xs rounded-lg border-input bg-background"
-                          />
-                        </TableCell>
-                        <TableCell className="p-2">
-                          <Select
-                            value={row.classId}
-                            onValueChange={(val) => updateRow(row.id, "classId", val)}
-                          >
-                            <SelectTrigger className="h-8 text-xs rounded-lg border-input bg-background">
-                              <SelectValue placeholder="Pilih Kelas" />
-                            </SelectTrigger>
-                            <SelectContent className="rounded-lg">
-                              {AVAILABLE_CLASSES.map((cls) => (
-                                <SelectItem key={cls.id} value={cls.id} className="text-xs">
-                                  {cls.name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </TableCell>
-                        <TableCell className="p-2">
-                          <Select
-                            value={row.gender}
-                            onValueChange={(val) => updateRow(row.id, "gender", val as Gender)}
-                          >
-                            <SelectTrigger className="h-8 text-xs rounded-lg border-input bg-background">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent className="rounded-lg">
-                              <SelectItem value="ikhwan" className="text-xs">Ikhwan</SelectItem>
-                              <SelectItem value="akhwat" className="text-xs">Akhwat</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </TableCell>
-                        <TableCell className="p-2 text-center">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="text-destructive hover:bg-destructive/10 h-7 w-7 rounded-lg active:scale-[0.97] touch-manipulation"
-                            onClick={() => removeRow(row.id)}
-                            disabled={rows.length === 1}
-                          >
-                            <Trash2 size={14} />
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={addRow}
-                className="w-full rounded-none border-t border-border text-primary hover:bg-accent h-10 text-xs font-medium active:scale-[0.97] touch-manipulation"
-              >
-                <Plus size={14} className="mr-1.5" /> Tambah Baris Baru
-              </Button>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div className="bg-amber-50/80 border border-amber-200/60 p-3.5 rounded-xl text-amber-800 text-xs">
-                <p className="font-semibold mb-1">Panduan Format Tempel:</p>
-                <ol className="list-decimal ml-4 space-y-0.5 opacity-90">
-                  <li>Siapkan Excel dengan 3 kolom: <strong>Nama</strong>, <strong>Kelas</strong> (7a, 8b, dsb), <strong>Kategori</strong> (L/P atau Ikhwan/Akhwat).</li>
-                  <li>Salin (Ctrl+C / Cmd+C) data tersebut dari Excel.</li>
-                  <li>Tempel (Ctrl+V / Cmd+V) pada kotak di bawah.</li>
-                  <li>Klik <strong>&quot;Proses Data Tempel&quot;</strong> untuk mengubahnya menjadi baris tabel.</li>
-                </ol>
-              </div>
-              <Textarea 
-                placeholder="Tempel data Excel di sini..."
-                className="min-h-[220px] font-mono text-xs p-3 rounded-xl border-input bg-background"
-                value={pasteContent}
-                onChange={(e) => setPasteContent(e.target.value)}
-              />
-              <Button onClick={handlePasteProcess} className="w-full bg-primary hover:bg-primary/90 text-primary-foreground h-9 text-xs font-medium rounded-lg active:scale-[0.97] touch-manipulation">
-                <ClipboardPaste size={15} className="mr-1.5" /> Proses Data Tempel
-              </Button>
-            </div>
-          )}
-        </div>
-
-        <div className="p-4 bg-muted/40 border-t border-border flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-3">
-          <p className="text-xs font-medium text-muted-foreground text-center sm:text-left">
-            Total: <strong className="text-foreground">{rows.length}</strong> Siswa
-          </p>
-          <div className="flex flex-col-reverse sm:flex-row gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-              disabled={isSaving}
-              className="h-9 sm:h-8 px-4 rounded-lg text-xs font-medium active:scale-[0.97] touch-manipulation w-full sm:w-auto"
-            >
-              Batal
-            </Button>
-            <Button 
-              onClick={handleSave} 
-              disabled={isSaving || rows.length === 0 || (rows.length === 1 && !rows[0].name)} 
-              className="h-9 sm:h-8 px-5 rounded-lg text-xs font-medium bg-primary hover:bg-primary/90 text-primary-foreground active:scale-[0.97] touch-manipulation w-full sm:w-auto"
-            >
-              {isSaving ? (
-                <>
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                  Menyimpan...
-                </>
-              ) : (
-                `Simpan Semua (${rows.length})`
-              )}
-            </Button>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+/** Label terlihat di setiap baris pada ponsel, dan hanya di baris pertama pada layar lebar. */
+function CellLabel({
+  id,
+  label,
+  index,
+  className,
+  children,
+}: {
+  id: string;
+  label: string;
+  index: number;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={className}>
+      <label htmlFor={id} className={index === 0 ? "mb-1.5 block text-sm font-medium" : "mb-1.5 block text-sm font-medium sm:sr-only"}>
+        {label}
+      </label>
+      {children}
+    </div>
   );
 }

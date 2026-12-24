@@ -1,20 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { Student } from "@/types";
-import { bulkUpdateStudentNIS } from "@/lib/db/students";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Textarea } from "@/components/ui/textarea";
-import { AlertCircle, CheckCircle2, FileSpreadsheet, Loader2, Sparkles } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetBody, SheetFooter } from "@/components/ui/sheet";
+import { Textarea } from "@/components/ui/textarea";
+import { Field } from "@/components/shared/Field";
+import { bulkUpdateStudentNIS } from "@/lib/db/students";
+import { cn } from "@/lib/utils";
+import { Student } from "@/types";
 
 interface MatchedItem {
   excelName: string;
@@ -25,20 +20,15 @@ interface MatchedItem {
 
 interface BulkNISDialogProps {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
-  students: Student[]; // All students in current view / class
+  onClose: () => void;
+  students: Student[];
   onSuccess: () => void;
 }
 
-export function BulkNISDialog({
-  open,
-  onOpenChange,
-  students,
-  onSuccess,
-}: BulkNISDialogProps) {
+export function BulkNISDialog({ open, onClose, students, onSuccess }: BulkNISDialogProps) {
   const [pasteContent, setPasteContent] = useState("");
   const [previewList, setPreviewList] = useState<MatchedItem[]>([]);
-  const [isProcessing, setIsProcessing] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
   const normalizeName = (name: string) => {
@@ -50,11 +40,11 @@ export function BulkNISDialog({
 
   const handleProcessPaste = () => {
     if (!pasteContent.trim()) {
-      toast.error("Tempel data NIS dari Excel terlebih dahulu");
+      setProblem("Tempel kolom NIS dan nama dari Excel.");
       return;
     }
 
-    setIsProcessing(true);
+    setProblem(null);
     try {
       const lines = pasteContent
         .trim()
@@ -91,14 +81,14 @@ export function BulkNISDialog({
         const normExcelName = normalizeName(name);
 
         // Find match in student list
-        const matchedStudent = students.find((s) => {
-          const normStudName = normalizeName(s.name);
-          return (
-            normStudName === normExcelName ||
-            normStudName.includes(normExcelName) ||
-            normExcelName.includes(normStudName)
-          );
-        });
+        // Nama persis didahulukan, supaya "Ahmad" tidak mengambil NIS milik "Ahmad Fauzi"
+        const matchedStudent = !normExcelName
+          ? undefined
+          : students.find((s) => normalizeName(s.name) === normExcelName) ??
+            students.find((s) => {
+              const normStudName = normalizeName(s.name);
+              return normStudName.includes(normExcelName) || normExcelName.includes(normStudName);
+            });
 
         items.push({
           excelName: name,
@@ -109,20 +99,15 @@ export function BulkNISDialog({
       });
 
       if (items.length === 0) {
-        toast.error("Format data tidak sesuai. Pastikan minimal 2 kolom (NIS dan Nama).");
+        setPreviewList([]);
+        setProblem("Data perlu dua kolom: NIS dan nama. Salin keduanya dari Excel, lalu tempel lagi.");
         return;
       }
 
       setPreviewList(items);
-      const matchedCount = items.filter((i) => i.status === "matched").length;
-      toast.success(
-        `Berhasil memetakan ${items.length} baris: ${matchedCount} siswa cocok dengan database.`
-      );
     } catch (err: any) {
       console.error("Error parsing NIS data:", err);
-      toast.error("Gagal memproses data: " + err.message);
-    } finally {
-      setIsProcessing(false);
+      setProblem("Data belum bisa dibaca. Salin ulang dari Excel, lalu tempel lagi.");
     }
   };
 
@@ -131,10 +116,6 @@ export function BulkNISDialog({
       (item) => item.status === "matched" && item.student
     );
 
-    if (validMatches.length === 0) {
-      toast.error("Tidak ada siswa yang cocok untuk diperbarui");
-      return;
-    }
 
     setIsSaving(true);
     try {
@@ -145,14 +126,14 @@ export function BulkNISDialog({
 
       const count = await bulkUpdateStudentNIS(updates);
 
-      toast.success(`Berhasil memperbarui NIS untuk ${count} siswa!`);
+      toast.success(`NIS ${count} siswa disimpan`);
       onSuccess();
-      onOpenChange(false);
+      onClose();
       setPasteContent("");
       setPreviewList([]);
     } catch (err: any) {
       console.error("Error updating NIS:", err);
-      toast.error("Gagal menyimpan NIS: " + err.message);
+      setProblem("NIS belum tersimpan. Periksa koneksi, lalu simpan lagi.");
     } finally {
       setIsSaving(false);
     }
@@ -162,162 +143,67 @@ export function BulkNISDialog({
   const notFoundCount = previewList.filter((i) => i.status === "not_found").length;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[90vh] flex flex-col p-0 overflow-hidden rounded-xl border border-border">
-        <DialogHeader className="p-5 pb-3 border-b border-border">
-          <DialogTitle className="text-lg font-bold text-foreground flex items-center gap-2">
-            <FileSpreadsheet className="h-5 w-5 text-emerald-600" />
-            Bulk Import / Update NIS Siswa
-          </DialogTitle>
-          <DialogDescription className="text-xs text-muted-foreground">
-            Perbarui nomor NIS siswa sekaligus dengan menempelkan data dari tabel Excel.
-          </DialogDescription>
-        </DialogHeader>
+    <Sheet
+      open={open}
+      onOpenChange={(next) => !next && !isSaving && onClose()}
+      title="Isi NIS dari Excel"
+      description="NIS dipasangkan otomatis dengan nama siswa di kelas ini."
+      className="sm:max-w-xl"
+    >
+      <SheetBody>
+        <Field id="nis-paste" label="Kolom NIS dan nama" hint="Urutan kolom bebas." error={problem}>
+          <Textarea
+            id="nis-paste"
+            value={pasteContent}
+            onChange={(e) => {
+              setPasteContent(e.target.value);
+              setPreviewList([]);
+              setProblem(null);
+            }}
+            placeholder={"212207001\tAhmad Fauzi\n212207002\tBudi Santoso"}
+            aria-invalid={!!problem}
+            aria-describedby={problem ? "nis-paste-error" : "nis-paste-hint"}
+            className="h-40"
+          />
+        </Field>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label htmlFor="nis-paste-textarea" className="text-xs font-semibold text-foreground">
-                Tempel Kolom dari Excel (NIS & Nama Siswa):
-              </label>
-              <span className="text-[11px] text-muted-foreground">
-                Format: <code>NIS [Tab] Nama</code> atau <code>Nama [Tab] NIS</code>
-              </span>
-            </div>
-            <Textarea
-              id="nis-paste-textarea"
-              placeholder={`Contoh copy-paste dari Excel:\n212207001\tAhmad Fauzi\n212207002\tBudi Santoso\n212207003\tCici Paramida`}
-              value={pasteContent}
-              onChange={(e) => setPasteContent(e.target.value)}
-              className="h-32 text-xs font-mono rounded-lg border-input bg-background"
-            />
-            <div className="flex justify-end">
-              <Button
-                type="button"
-                size="sm"
-                onClick={handleProcessPaste}
-                disabled={isProcessing || !pasteContent.trim()}
-                className="rounded-lg h-8 text-xs font-medium bg-primary hover:bg-primary/90 text-primary-foreground"
-              >
-                {isProcessing ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5 mr-1.5" />
-                )}
-                Cocokkan Data
-              </Button>
-            </div>
-          </div>
-
-          {/* Preview Table */}
-          {previewList.length > 0 && (
-            <div className="space-y-2 pt-2 border-t border-border">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-foreground">
-                  Hasil Pencocokan ({previewList.length} baris)
-                </span>
-                <div className="flex gap-2">
-                  <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded font-medium text-[11px] border border-emerald-200">
-                    {matchedCount} Cocok
-                  </span>
-                  {notFoundCount > 0 && (
-                    <span className="text-amber-700 bg-amber-50 px-2 py-0.5 rounded font-medium text-[11px] border border-amber-200">
-                      {notFoundCount} Tidak Ditemukan
+        {previewList.length > 0 && (
+          <section aria-label="Hasil pencocokan" className="space-y-3">
+            <p aria-live="polite" className="text-sm">
+              <span className="font-semibold">{matchedCount} cocok</span>
+              {notFoundCount > 0 && <span className="text-amber-800">, {notFoundCount} tidak ditemukan dan akan dilewati</span>}
+            </p>
+            <ul className="divide-y divide-border rounded-xl border border-border">
+              {previewList.map((item, idx) => (
+                <li key={idx} className="flex items-baseline justify-between gap-4 px-4 py-2.5 text-sm">
+                  <span className="min-w-0">
+                    <span className={cn("block font-medium", !item.student && "text-amber-800")}>
+                      {item.student ? item.student.name : item.excelName || "Tanpa nama"}
                     </span>
-                  )}
-                </div>
-              </div>
-
-              <div className="border border-border rounded-lg overflow-hidden max-h-56 overflow-y-auto text-xs">
-                <table className="w-full border-collapse">
-                  <thead className="bg-muted/60 sticky top-0 border-b border-border">
-                    <tr className="text-left font-medium text-muted-foreground">
-                      <th className="p-2 w-8">No</th>
-                      <th className="p-2">NIS Baru</th>
-                      <th className="p-2">Nama di Excel</th>
-                      <th className="p-2">Nama di Database</th>
-                      <th className="p-2 w-24">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {previewList.map((item, idx) => (
-                      <tr
-                        key={idx}
-                        className={
-                          item.status === "matched"
-                            ? "bg-emerald-50/20 hover:bg-emerald-50/40"
-                            : "bg-amber-50/20 hover:bg-amber-50/40 opacity-75"
-                        }
-                      >
-                        <td className="p-2 text-center text-muted-foreground font-mono">
-                          {idx + 1}
-                        </td>
-                        <td className="p-2 font-mono font-semibold text-foreground">
-                          {item.nis}
-                        </td>
-                        <td className="p-2 text-foreground truncate max-w-[130px]">
-                          {item.excelName}
-                        </td>
-                        <td className="p-2 font-medium truncate max-w-[150px]">
-                          {item.student ? (
-                            <span className="text-emerald-900 font-semibold">
-                              {item.student.name}
-                            </span>
-                          ) : (
-                            <span className="text-muted-foreground italic">-</span>
-                          )}
-                        </td>
-                        <td className="p-2">
-                          {item.status === "matched" ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700 font-semibold">
-                              <CheckCircle2 size={12} />
-                              Cocok
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-[10px] text-amber-700 font-medium">
-                              <AlertCircle size={12} />
-                              Lewati
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <DialogFooter className="p-4 border-t border-border bg-muted/20 gap-2 sm:gap-0">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => onOpenChange(false)}
-            disabled={isSaving}
-            className="rounded-lg text-xs"
-          >
-            Batal
+                    {(!item.student || item.student.name !== item.excelName) && (
+                      <span className="block text-muted-foreground">
+                        {item.student ? `Di Excel: ${item.excelName}` : "Tidak ditemukan di kelas ini"}
+                      </span>
+                    )}
+                  </span>
+                  <span className="shrink-0 tabular-nums">{item.nis}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </SheetBody>
+      <SheetFooter>
+        <Button variant="outline" onClick={onClose} disabled={isSaving}>Batal</Button>
+        {matchedCount > 0 ? (
+          <Button onClick={handleApplyUpdates} disabled={isSaving}>
+            {isSaving && <Loader2 className="animate-spin" />}
+            Simpan {matchedCount} NIS
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleApplyUpdates}
-            disabled={isSaving || matchedCount === 0}
-            className="rounded-lg text-xs bg-emerald-700 hover:bg-emerald-800 text-white font-semibold"
-          >
-            {isSaving ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
-                Menyimpan...
-              </>
-            ) : (
-              `Simpan ${matchedCount} NIS ke Database`
-            )}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        ) : (
+          <Button onClick={handleProcessPaste}>Cocokkan nama</Button>
+        )}
+      </SheetFooter>
+    </Sheet>
   );
 }

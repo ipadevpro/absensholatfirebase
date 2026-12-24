@@ -1,16 +1,10 @@
 import type { Metadata, Viewport } from "next";
-import { Amiri, Plus_Jakarta_Sans } from "next/font/google";
+import { Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { Toaster } from "@/components/ui/sonner";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import Script from "next/script";
-
-const amiri = Amiri({ 
-  subsets: ["arabic", "latin"], 
-  weight: ["400", "700"],
-  variable: "--font-amiri",
-});
 
 const jakarta = Plus_Jakarta_Sans({ 
   subsets: ["latin"],
@@ -91,8 +85,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="id" className={`${amiri.variable} ${jakarta.variable}`}>
-      <body className="font-sans antialiased bg-background text-foreground selection:bg-emerald-100 selection:text-emerald-900">
+    <html lang="id" className={jakarta.variable}>
+      <body className="font-sans antialiased bg-background text-foreground">
         <Script id="recovery-script" strategy="beforeInteractive">
           {`
             (function() {

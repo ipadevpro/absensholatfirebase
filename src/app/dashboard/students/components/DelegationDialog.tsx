@@ -1,146 +1,87 @@
 "use client";
 
 import { useState } from "react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Student } from "@/types";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { createCoordinatorAccount } from "@/app/actions/coordinator";
-import { AlertCircle, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Sheet, SheetBody, SheetFooter } from "@/components/ui/sheet";
+import { Field } from "@/components/shared/Field";
+import { PasswordInput } from "@/components/shared/PasswordInput";
+import { accountErrorMessage, isEmail, isPassword, useForm } from "@/hooks/useForm";
+import { classLabel, genderLabel } from "@/lib/labels";
+import { Student } from "@/types";
 
 interface DelegationDialogProps {
   student: Student | null;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onSuccess: () => void;
+  onClose: () => void;
 }
 
-export function DelegationDialog({
-  student,
-  open,
-  onOpenChange,
-  onSuccess,
-}: DelegationDialogProps) {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+export function DelegationDialog({ student, onClose }: DelegationDialogProps) {
+  return (
+    <Sheet
+      open={!!student}
+      onOpenChange={(next) => !next && onClose()}
+      title={`Jadikan ${student?.name ?? "siswa"} koordinator`}
+      description={
+        student ? `Akun ini bisa mengisi absensi kelas ${classLabel(student.classId)} ${genderLabel(student.gender)}.` : undefined
+      }
+    >
+      {student && <DelegationFields student={student} onClose={onClose} />}
+    </Sheet>
+  );
+}
 
-  if (!student) return null;
+function DelegationFields({ student, onClose }: { student: Student; onClose: () => void }) {
+  const form = useForm({ email: "", password: "" }, { email: isEmail, password: isPassword });
+  const [isSaving, setIsSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
 
-  const handleDelegation = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsLoading(true);
-    setError(null);
-
+    if (!form.validate()) return;
+    setIsSaving(true);
+    setProblem(null);
     try {
       const result = await createCoordinatorAccount({
         name: student.name,
-        email,
-        password,
+        email: form.values.email.trim(),
+        password: form.values.password,
         classId: student.classId,
         gender: student.gender,
       });
-
-      if (result.success) {
-        toast.success(`Akun koordinator untuk ${student.name} berhasil dibuat`);
-        onSuccess();
-        onOpenChange(false);
-        setEmail("");
-        setPassword("");
-      } else {
-        const msg = result.error || "Gagal membuat akun koordinator";
-        setError(msg);
-        toast.error(msg);
+      if (!result.success) {
+        setProblem(accountErrorMessage(result.error));
+        return;
       }
+      toast.success(`${student.name} sekarang koordinator`);
+      onClose();
     } catch (err: any) {
-      const msg = err.message || "Terjadi kesalahan sistem";
-      setError(msg);
-      toast.error(msg);
+      setProblem(accountErrorMessage(err?.message));
     } finally {
-      setIsLoading(false);
+      setIsSaving(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[425px] rounded-xl border-border p-5">
-        <DialogHeader>
-          <DialogTitle className="text-lg font-bold tracking-tight text-foreground">
-            Delegasikan sebagai Koordinator
-          </DialogTitle>
-          <DialogDescription className="text-xs text-muted-foreground pt-1">
-            Buat akun login untuk <strong className="text-foreground">{student.name}</strong>. Koordinator akan bertugas mengabsen sholat kelas {student.classId.toUpperCase()}.
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={handleDelegation} className="space-y-4 pt-2">
-          {error && (
-            <div className="bg-destructive/10 text-destructive text-xs p-3 rounded-lg border border-destructive/20 flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <p>{error}</p>
-            </div>
-          )}
-          <div className="space-y-1.5">
-            <Label htmlFor="email" className="text-xs font-medium text-foreground">Email Koordinator</Label>
-            <Input
-              id="email"
-              type="email"
-              placeholder="nama@smppgii1.sch.id"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="rounded-lg border-input bg-background h-9 text-sm"
-              required
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="password" className="text-xs font-medium text-foreground">Password</Label>
-            <Input
-              id="password"
-              type="password"
-              placeholder="Minimal 6 karakter"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="rounded-lg border-input bg-background h-9 text-sm"
-              required
-              minLength={6}
-            />
-          </div>
-          <DialogFooter className="flex flex-col-reverse sm:flex-row gap-2 pt-2 sm:space-x-0">
-            <Button 
-              type="button" 
-              variant="outline" 
-              onClick={() => onOpenChange(false)} 
-              disabled={isLoading} 
-              className="w-full sm:w-auto rounded-lg border-border h-9 px-4 text-xs font-medium active:scale-[0.97] touch-manipulation"
-            >
-              Batal
-            </Button>
-            <Button 
-              type="submit" 
-              disabled={isLoading} 
-              className="w-full sm:w-auto rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground h-9 px-5 text-xs font-medium active:scale-[0.97] touch-manipulation"
-            >
-              {isLoading ? (
-                <>
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                  Memproses...
-                </>
-              ) : (
-                "Delegasikan"
-              )}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
+      <SheetBody>
+        <Field id="email" label="Email" error={form.errors.email}>
+          <Input {...form.input("email")} type="email" autoComplete="off" placeholder="nama@sekolah.sch.id" />
+        </Field>
+        <Field id="password" label="Password" error={form.errors.password} hint="Minimal 6 karakter. Catat dan berikan ke koordinator.">
+          <PasswordInput {...form.input("password")} defaultVisible autoComplete="new-password" />
+        </Field>
+        {problem && <p role="alert" className="text-sm font-medium text-destructive">{problem}</p>}
+      </SheetBody>
+      <SheetFooter>
+        <Button type="button" variant="outline" onClick={onClose}>Batal</Button>
+        <Button type="submit" disabled={isSaving}>
+          {isSaving && <Loader2 className="animate-spin" />}
+          Buat akun
+        </Button>
+      </SheetFooter>
+    </form>
   );
 }

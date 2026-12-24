@@ -1,14 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useAuth } from "@/contexts/AuthContext";
-import { getAttendanceStats, getDetailedMonthlyData, getOverallAttendanceData } from "@/lib/db/reports";
-import { AttendanceStats as StatsType } from "@/types";
-import { AttendanceStats } from "./components/AttendanceStats";
-import { ReportMetrics } from "./components/ReportMetrics";
-import { AVAILABLE_CLASSES } from "@/lib/constants";
+import { useCallback, useEffect, useState } from "react";
+import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -16,310 +10,160 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Loader2, Search, FileSpreadsheet, Download } from "lucide-react";
-import { exportMonthlyReportToXLSX, exportComprehensiveReportToXLSX } from "@/lib/exportExcel";
+import { Field } from "@/components/shared/Field";
+import { LoadError } from "@/components/shared/LoadError";
+import { Notice } from "@/components/shared/Notice";
+import { PageHeader } from "@/components/shared/PageHeader";
+import { useAuth } from "@/contexts/AuthContext";
+import { AVAILABLE_CLASSES } from "@/lib/constants";
+import { getAttendanceStats } from "@/lib/db/reports";
+import { MONTH_NAMES, classLabel, genderLabel } from "@/lib/labels";
+import { cn } from "@/lib/utils";
+import { AttendanceStats as StatsType } from "@/types";
+import { AttendanceStats } from "./components/AttendanceStats";
 import { ExportRangeDialog } from "./components/ExportRangeDialog";
-import { toast } from "sonner";
+import { ReportMetrics } from "./components/ReportMetrics";
+
+const FIRST_YEAR = 2023;
 
 export default function ReportsPage() {
-  const { role, profile, loading: authLoading } = useAuth();
-  
-  // State
-  const [classId, setClassId] = useState<string>("");
-  const [gender, setGender] = useState<string>("ikhwan");
-  const [month, setMonth] = useState<string>(String(new Date().getMonth() + 1));
-  const [year, setYear] = useState<string>(String(new Date().getFullYear()));
-  const [stats, setStats] = useState<StatsType[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [isExportingMonth, setIsExportingMonth] = useState(false);
-  const [isExportingAll, setIsExportingAll] = useState(false);
-  const [showExportDialog, setShowExportDialog] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [supervisorClasses, setSupervisorClasses] = useState<string[]>([]);
+  const { role, profile } = useAuth();
+  const isCoordinator = role === "coordinator";
+  const supervisorClasses: string[] = role === "supervisor" ? profile?.classes || [] : [];
+  const classes =
+    role === "supervisor" ? AVAILABLE_CLASSES.filter((c) => supervisorClasses.includes(c.id)) : AVAILABLE_CLASSES;
 
-  // Load profile and check role
-  useEffect(() => {
-    if (authLoading) return;
-    
-    if (role === "coordinator" && profile) {
-      setClassId(profile.classId);
-      setGender(profile.gender);
-      setIsAdmin(false);
-    } else if (role === "supervisor" && profile) {
-      const assignedClasses = profile.classes || [];
-      setSupervisorClasses(assignedClasses);
-      if (assignedClasses.length > 0) {
-        setClassId(assignedClasses[0]);
-      }
-      setIsAdmin(true);
-    } else if (role === "admin") {
-      setIsAdmin(true);
-    }
-  }, [role, profile, authLoading]);
+  const now = new Date();
+  const [chosenClass, setChosenClass] = useState<string | null>(null);
+  const [chosenGender, setChosenGender] = useState("ikhwan");
+  const [month, setMonth] = useState(String(now.getMonth() + 1));
+  const [year, setYear] = useState(String(now.getFullYear()));
+  const [showExport, setShowExport] = useState(false);
+  const [result, setResult] = useState<{ key: string; stats: StatsType[] } | null>(null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
 
-  // Fetch stats for current selection
-  const handleFetch = async () => {
-    if (!classId) return;
-    setLoading(true);
-    try {
-      const data = await getAttendanceStats(
-        classId,
-        gender,
-        parseInt(year),
-        parseInt(month)
-      );
-      setStats(data);
-      if (data.length === 0) {
-        toast.info("Tidak ada data absensi untuk periode yang dipilih");
-      }
-    } catch (e: any) {
-      console.error("Error fetching stats:", e);
-      toast.error("Gagal memuat laporan: " + e.message);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const classId: string | undefined = isCoordinator ? profile?.classId : chosenClass ?? classes[0]?.id;
+  const gender: string = isCoordinator ? profile?.gender ?? "ikhwan" : chosenGender;
+  const key = role && classId ? [classId, gender, year, month].join("_") : null;
 
-  // Export current selected month to XLSX (with date-by-date columns and score without %)
-  const handleExportMonthXLSX = async () => {
-    if (!classId) return;
-    setIsExportingMonth(true);
-    try {
-      const monthNames = [
-        "Januari", "Februari", "Maret", "April", "Mei", "Juni",
-        "Juli", "Agustus", "September", "Oktober", "November", "Desember"
-      ];
-      const monthName = monthNames[parseInt(month) - 1] || month;
-      
-      const detailed = await getDetailedMonthlyData(
-        classId,
-        gender,
-        parseInt(year),
-        parseInt(month)
-      );
-
-      if (detailed.data.length === 0) {
-        toast.error("Tidak ada data siswa untuk diekspor");
-        return;
-      }
-
-      exportMonthlyReportToXLSX({
-        className: detailed.className,
-        gender,
-        monthName,
-        year: parseInt(year),
-        dates: detailed.dates,
-        data: detailed.data,
+  const load = useCallback(() => {
+    if (!key || !classId) return () => {};
+    let cancelled = false;
+    setFailedKey(null);
+    getAttendanceStats(classId, gender, parseInt(year), parseInt(month))
+      .then((stats) => !cancelled && setResult({ key, stats }))
+      .catch((e) => {
+        console.error("Error fetching stats:", e);
+        if (!cancelled) setFailedKey(key);
       });
+    return () => {
+      cancelled = true;
+    };
+  }, [key, classId, gender, year, month]);
 
-      toast.success("Laporan Excel (.xlsx) berhasil diunduh");
-    } catch (err: any) {
-      console.error("Export error:", err);
-      toast.error("Gagal mengekspor laporan: " + err.message);
-    } finally {
-      setIsExportingMonth(false);
-    }
-  };
+  useEffect(() => load(), [load]);
 
-  // Download comprehensive attendance for ALL classes (Admin) or ASSIGNED classes (Pembina)
-  const handleExportAllAttendanceXLSX = async () => {
-    setIsExportingAll(true);
-    try {
-      let targetClassIds: string[] = [];
-      let targetTitle = "Seluruh Kelas";
+  const loading = result?.key !== key;
+  // Tanpa satu pun hari terabsen semua nilai menjadi 0; itu "belum ada data", bukan nilai E
+  const stats = !loading && result ? result.stats.filter((s) => s.totalPrayers > 0) : [];
 
-      if (role === "admin") {
-        targetClassIds = AVAILABLE_CLASSES.map((c) => c.id);
-        targetTitle = "Seluruh Kelas SMP PGII 1 Bandung";
-      } else if (role === "supervisor") {
-        targetClassIds = supervisorClasses.length > 0 ? supervisorClasses : AVAILABLE_CLASSES.map((c) => c.id);
-        targetTitle = `Kelas Binaan (${targetClassIds.map((c) => AVAILABLE_CLASSES.find((cls) => cls.id === c)?.name || c).join(", ")})`;
-      } else if (classId) {
-        targetClassIds = [classId];
-        targetTitle = `Kelas ${AVAILABLE_CLASSES.find((c) => c.id === classId)?.name || classId}`;
-      }
-
-      if (targetClassIds.length === 0) {
-        toast.error("Tidak ada kelas yang ditemukan untuk diekspor");
-        return;
-      }
-
-      const toastId = toast.loading("Mengumpulkan seluruh data absensi sholat...");
-      const comprehensive = await getOverallAttendanceData(
-        targetClassIds,
-        parseInt(year)
-      );
-      toast.dismiss(toastId);
-
-      if (comprehensive.monthlySummaries.length === 0) {
-        toast.error("Tidak ada data absensi untuk tahun ini");
-        return;
-      }
-
-      exportComprehensiveReportToXLSX({
-        title: targetTitle,
-        year: parseInt(year),
-        monthlySummaries: comprehensive.monthlySummaries,
-        dailyAttendances: comprehensive.dailyAttendances,
-        allDates: comprehensive.allDates,
-      });
-
-      toast.success("Rekapitulasi keseluruhan (.xlsx) berhasil diunduh!");
-    } catch (err: any) {
-      console.error("Error exporting overall attendance:", err);
-      toast.error("Gagal mendownload data keseluruhan: " + err.message);
-    } finally {
-      setIsExportingAll(false);
-    }
-  };
-
-  const filteredClassesForSelect = supervisorClasses.length > 0
-    ? AVAILABLE_CLASSES.filter(c => supervisorClasses.includes(c.id))
-    : AVAILABLE_CLASSES;
-
-  const canDownloadAll = role === "admin" || role === "supervisor";
+  if (role === "supervisor" && classes.length === 0) {
+    return (
+      <>
+        <PageHeader title="Laporan" />
+        <Notice title="Belum ada kelas binaan">Minta admin sekolah menambahkan kelas binaan ke akun ini.</Notice>
+      </>
+    );
+  }
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto pb-12">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">Laporan Absensi</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Rekap kehadiran dan perhitungan nilai kedisiplinan sholat siswa.
-          </p>
-        </div>
+    <>
+      <PageHeader
+        title="Laporan"
+        description={
+          classId
+            ? `Kelas ${classLabel(classId)} ${genderLabel(gender)} · ${MONTH_NAMES[parseInt(month) - 1]} ${year}`
+            : undefined
+        }
+        actions={
+          <Button onClick={() => setShowExport(true)} disabled={!classId}>
+            <Download aria-hidden />
+            Unduh Excel
+          </Button>
+        }
+      />
 
-        <Button
-          onClick={() => setShowExportDialog(true)}
-          className="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs h-9 px-4 font-semibold shadow-xs active:scale-[0.97] touch-manipulation transition-transform self-start sm:self-auto"
-        >
-          <FileSpreadsheet className="h-4 w-4 mr-1.5" />
-          Download Excel (Semester / Rentang)
-        </Button>
-      </div>
-
-      {/* Filter Card */}
-      <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 md:grid-cols-5 items-end bg-card p-4 rounded-xl border border-border shadow-sm">
-        <div className="space-y-1.5">
-          <Label className="text-xs font-medium text-foreground">Kelas</Label>
-          {isAdmin ? (
-            <Select value={classId} onValueChange={setClassId}>
-              <SelectTrigger className="h-9 text-xs rounded-lg border-input bg-background">
-                <SelectValue placeholder="Pilih kelas" />
-              </SelectTrigger>
-              <SelectContent className="rounded-lg">
-                {filteredClassesForSelect.map((cls) => (
-                  <SelectItem key={cls.id} value={cls.id} className="text-xs">
-                    Kelas {cls.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            <div className="h-9 px-3 rounded-lg border border-border bg-muted/50 text-xs font-medium text-foreground flex items-center">
-              Kelas {AVAILABLE_CLASSES.find(c => c.id === classId)?.name || classId}
-            </div>
-          )}
-        </div>
-
-        <div className="space-y-1.5">
-          <Label className="text-xs font-medium text-foreground">Kategori</Label>
-          {isAdmin ? (
-            <Select value={gender} onValueChange={setGender}>
-              <SelectTrigger className="h-9 text-xs rounded-lg border-input bg-background">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="rounded-lg">
-                <SelectItem value="ikhwan" className="text-xs">Ikhwan</SelectItem>
-                <SelectItem value="akhwat" className="text-xs">Akhwat</SelectItem>
-              </SelectContent>
-            </Select>
-          ) : (
-            <div className="h-9 px-3 rounded-lg border border-border bg-muted/50 text-xs font-medium text-foreground flex items-center capitalize">
-              {gender}
-            </div>
-          )}
-        </div>
-
-        <div className="space-y-1.5">
-          <Label className="text-xs font-medium text-foreground">Bulan</Label>
+      <div className={cn("grid grid-cols-2 gap-3", isCoordinator ? "sm:max-w-sm" : "sm:grid-cols-4")}>
+        {!isCoordinator && (
+          <>
+            <Field id="report-class" label="Kelas">
+              <Select value={classId ?? ""} onValueChange={setChosenClass}>
+                <SelectTrigger id="report-class">
+                  <SelectValue placeholder="Pilih kelas" />
+                </SelectTrigger>
+                <SelectContent>
+                  {classes.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field id="report-gender" label="Kategori">
+              <Select value={gender} onValueChange={setChosenGender}>
+                <SelectTrigger id="report-gender">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ikhwan">Ikhwan</SelectItem>
+                  <SelectItem value="akhwat">Akhwat</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          </>
+        )}
+        <Field id="report-month" label="Bulan">
           <Select value={month} onValueChange={setMonth}>
-            <SelectTrigger className="h-9 text-xs rounded-lg border-input bg-background">
+            <SelectTrigger id="report-month">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent className="rounded-lg">
-              {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-                <SelectItem key={m} value={String(m)} className="text-xs">
-                  {new Date(0, m - 1).toLocaleString('id-ID', { month: 'long' })}
-                </SelectItem>
+            <SelectContent>
+              {MONTH_NAMES.map((name, i) => (
+                <SelectItem key={name} value={String(i + 1)}>{name}</SelectItem>
               ))}
             </SelectContent>
           </Select>
-        </div>
-
-        <div className="space-y-1.5">
-          <Label className="text-xs font-medium text-foreground">Tahun</Label>
+        </Field>
+        <Field id="report-year" label="Tahun">
           <Select value={year} onValueChange={setYear}>
-            <SelectTrigger className="h-9 text-xs rounded-lg border-input bg-background">
+            <SelectTrigger id="report-year">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent className="rounded-lg">
-              {Array.from(
-                { length: new Date().getFullYear() - 2023 + 2 },
-                (_, i) => 2023 + i
-              ).map((y) => (
-                <SelectItem key={y} value={String(y)} className="text-xs">
-                  {y}
-                </SelectItem>
+            <SelectContent>
+              {Array.from({ length: now.getFullYear() - FIRST_YEAR + 2 }, (_, i) => FIRST_YEAR + i).map((y) => (
+                <SelectItem key={y} value={String(y)}>{y}</SelectItem>
               ))}
             </SelectContent>
           </Select>
-        </div>
-
-        <div className="flex gap-2 w-full sm:col-span-2 md:col-span-1">
-          <Button 
-            onClick={handleFetch} 
-            disabled={loading || !classId} 
-            aria-label="Tampilkan data laporan rekapitulasi"
-            className="flex-1 h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-medium shadow-sm active:scale-[0.97] touch-manipulation transition-transform"
-          >
-            {loading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
-            ) : (
-              <Search className="h-3.5 w-3.5 mr-1.5" />
-            )}
-            Tampilkan
-          </Button>
-
-          <Button 
-            onClick={() => setShowExportDialog(true)} 
-            variant="outline" 
-            title="Download Laporan Excel (.xlsx)"
-            aria-label="Download Laporan Excel (.xlsx)"
-            className="h-9 px-2.5 rounded-lg border-border hover:bg-accent shrink-0 active:scale-[0.97] touch-manipulation transition-transform flex items-center gap-1 text-xs"
-          >
-            <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
-            <span className="hidden sm:inline font-medium">Export</span>
-          </Button>
-        </div>
+        </Field>
       </div>
 
-      {/* Overview Metric Cards */}
-      <ReportMetrics stats={stats} loading={loading} />
+      {failedKey === key && key ? (
+        <LoadError onRetry={load} />
+      ) : (
+        <>
+          <ReportMetrics stats={stats} loading={loading} />
+          <AttendanceStats stats={stats} loading={loading} />
+        </>
+      )}
 
-      {/* Main Stats Table */}
-      <AttendanceStats stats={stats} loading={loading} />
-
-      {/* Pop-up Range & Semester Excel Export Dialog */}
       <ExportRangeDialog
-        open={showExportDialog}
-        onOpenChange={setShowExportDialog}
+        open={showExport}
+        onOpenChange={setShowExport}
         userRole={role}
         userClassId={classId}
         userGender={gender}
         supervisorClasses={supervisorClasses}
       />
-    </div>
+    </>
   );
 }

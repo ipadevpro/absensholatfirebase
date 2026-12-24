@@ -4,26 +4,27 @@
 
 @layer base {
   :root {
-    --background: 45 20% 98%;
-    --foreground: 160 30% 12%;
+    /* 60% kanvas, 30% struktur hijau tua (sidebar, login), 10% aksi */
+    --background: 150 14% 97%;
+    --foreground: 160 28% 11%;
     --card: 0 0% 100%;
-    --card-foreground: 160 30% 12%;
+    --card-foreground: 160 28% 11%;
     --popover: 0 0% 100%;
-    --popover-foreground: 160 30% 12%;
+    --popover-foreground: 160 28% 11%;
     --primary: 158 64% 20%;
-    --primary-foreground: 45 20% 98%;
-    --secondary: 42 45% 92%;
-    --secondary-foreground: 158 60% 18%;
-    --muted: 45 15% 93%;
-    --muted-foreground: 160 12% 40%;
-    --accent: 158 35% 93%;
-    --accent-foreground: 158 60% 18%;
-    --destructive: 0 72% 51%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 155 22% 92%;
+    --secondary-foreground: 158 60% 16%;
+    --muted: 150 12% 94%;
+    --muted-foreground: 160 9% 36%;
+    --accent: 155 26% 93%;
+    --accent-foreground: 158 60% 16%;
+    --destructive: 0 68% 42%;
     --destructive-foreground: 0 0% 100%;
-    --border: 45 15% 88%;
-    --input: 45 15% 88%;
-    --ring: 158 64% 20%;
-    --radius: 0.75rem;
+    --border: 150 10% 87%;
+    --input: 155 7% 56%;
+    --ring: 158 64% 28%;
+    --radius: 0.5rem;
   }
 }
 
@@ -36,7 +37,7 @@
     touch-action: manipulation;
   }
   body {
-    @apply bg-background text-foreground font-sans selection:bg-emerald-100 selection:text-emerald-900 antialiased;
+    @apply bg-background text-foreground font-sans selection:bg-primary selection:text-primary-foreground antialiased;
   }
   @media (max-width: 768px) {
     input, select, textarea {
@@ -67,20 +68,12 @@
   .text-pretty {
     text-wrap: pretty;
   }
-}
-
-.staggered-reveal > * {
-  animation: reveal 0.6s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-@keyframes reveal {
-  from {
-    opacity: 0;
-    transform: translateY(20px);
+  /* Tinggi navigasi bawah di layar sempit, dipakai bersama oleh konten dan bilah simpan */
+  .pb-nav {
+    padding-bottom: calc(4rem + env(safe-area-inset-bottom, 0px));
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+  .bottom-nav {
+    bottom: calc(4rem + env(safe-area-inset-bottom, 0px));
   }
 }
 

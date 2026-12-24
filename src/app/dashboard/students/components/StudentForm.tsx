@@ -1,115 +1,132 @@
 "use client";
 
 import { useState } from "react";
-import { Student, Gender } from "@/types";
-import { AVAILABLE_CLASSES } from "@/lib/constants";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Sheet, SheetBody, SheetFooter } from "@/components/ui/sheet";
+import { Field } from "@/components/shared/Field";
+import { isRequired, useForm } from "@/hooks/useForm";
+import { AVAILABLE_CLASSES } from "@/lib/constants";
+import { Gender, Student } from "@/types";
+
+type StudentData = Omit<Student, "id" | "createdAt">;
 
 interface StudentFormProps {
+  open: boolean;
   student?: Student;
-  defaultClassId?: string;
-  onSubmit: (data: Omit<Student, "id" | "createdAt">) => void;
-  onCancel: () => void;
+  defaultClassId: string;
+  onSubmit: (data: StudentData) => Promise<boolean>;
+  onClose: () => void;
+  onDelegate: (student: Student) => void;
+  onDelete: (student: Student) => void;
 }
 
-export function StudentForm({ student, defaultClassId, onSubmit, onCancel }: StudentFormProps) {
-  const [name, setName] = useState(student?.name || "");
-  const [nis, setNis] = useState(student?.nis || "");
-  const [gender, setGender] = useState<Gender>(student?.gender || "ikhwan");
-  const [classId, setClassId] = useState(student?.classId || defaultClassId || "");
+export function StudentForm({ open, onClose, student, ...rest }: StudentFormProps) {
+  return (
+    <Sheet
+      open={open}
+      onOpenChange={(next) => !next && onClose()}
+      title={student ? `Ubah data ${student.name}` : "Tambah siswa"}
+    >
+      <StudentFields student={student} onClose={onClose} {...rest} />
+    </Sheet>
+  );
+}
 
-  const handleSubmit = (e: React.FormEvent) => {
+function StudentFields({
+  student,
+  defaultClassId,
+  onSubmit,
+  onClose,
+  onDelegate,
+  onDelete,
+}: Omit<StudentFormProps, "open">) {
+  const form = useForm(
+    {
+      name: student?.name ?? "",
+      nis: student?.nis ?? "",
+      classId: student?.classId ?? defaultClassId,
+      gender: (student?.gender ?? "ikhwan") as string,
+    },
+    { name: isRequired("Isi nama siswa.") }
+  );
+  const [isSaving, setIsSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !gender || !classId) return;
-    
-    onSubmit({ name, nis: nis.trim() ? nis.trim() : undefined, gender, classId });
-    setName("");
-    setNis("");
-    setGender("ikhwan");
-    setClassId("");
+    if (!form.validate()) return;
+    setIsSaving(true);
+    setFailed(false);
+    const ok = await onSubmit({
+      name: form.values.name.trim(),
+      // Saat mengubah, NIS kosong ditulis sebagai teks kosong supaya nomor lama benar-benar terhapus
+      nis: form.values.nis.trim() || (student?.nis ? "" : undefined),
+      classId: form.values.classId,
+      gender: form.values.gender as Gender,
+    });
+    setIsSaving(false);
+    setFailed(!ok);
   };
 
   return (
-    <Card className="rounded-xl border border-border bg-card shadow-sm">
-      <CardHeader className="p-5 pb-3 border-b border-border">
-        <CardTitle className="text-base font-semibold text-foreground">
-          {student ? "Edit Data Siswa" : "Tambah Siswa Baru"}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="p-5">
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="name" className="text-xs font-medium text-foreground">Nama Siswa</Label>
-            <Input
-              id="name"
-              placeholder="Nama Lengkap Siswa"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="rounded-lg border-input bg-background h-9 text-sm"
-              required
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="nis" className="text-xs font-medium text-foreground">
-              NIS (Nomor Induk Siswa) <span className="text-muted-foreground font-normal">(Opsional)</span>
-            </Label>
-            <Input
-              id="nis"
-              placeholder="Contoh: 212207001"
-              value={nis}
-              onChange={(e) => setNis(e.target.value)}
-              className="rounded-lg border-input bg-background h-9 text-sm font-mono"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="classId" className="text-xs font-medium text-foreground">Kelas</Label>
-            <Select value={classId} onValueChange={setClassId}>
-              <SelectTrigger id="classId" className="rounded-lg border-input bg-background h-9 text-sm">
-                <SelectValue placeholder="Pilih Kelas" />
-              </SelectTrigger>
-              <SelectContent className="rounded-lg">
-                {AVAILABLE_CLASSES.map((cls) => (
-                  <SelectItem key={cls.id} value={cls.id}>
-                    {cls.name}
-                  </SelectItem>
+    <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
+      <SheetBody>
+        <Field id="name" label="Nama lengkap" error={form.errors.name}>
+          <Input {...form.input("name")} autoComplete="off" />
+        </Field>
+        <Field id="nis" label="NIS (opsional)">
+          <Input {...form.input("nis")} inputMode="numeric" autoComplete="off" placeholder="212207001" />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field id="classId" label="Kelas">
+            <Select value={form.values.classId} onValueChange={(v) => form.set("classId", v)}>
+              <SelectTrigger id="classId"><SelectValue placeholder="Pilih kelas" /></SelectTrigger>
+              <SelectContent>
+                {AVAILABLE_CLASSES.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="gender" className="text-xs font-medium text-foreground">Kategori (Gender)</Label>
-            <Select value={gender} onValueChange={(v) => setGender(v as Gender)}>
-              <SelectTrigger id="gender" className="rounded-lg border-input bg-background h-9 text-sm">
-                <SelectValue placeholder="Pilih Kategori" />
-              </SelectTrigger>
-              <SelectContent className="rounded-lg">
+          </Field>
+          <Field id="gender" label="Kategori">
+            <Select value={form.values.gender} onValueChange={(v) => form.set("gender", v)}>
+              <SelectTrigger id="gender"><SelectValue /></SelectTrigger>
+              <SelectContent>
                 <SelectItem value="ikhwan">Ikhwan</SelectItem>
                 <SelectItem value="akhwat">Akhwat</SelectItem>
               </SelectContent>
             </Select>
-          </div>
-          <div className="flex flex-col-reverse sm:flex-row gap-2 pt-2">
-            <Button 
-              type="button" 
-              variant="outline" 
-              onClick={onCancel} 
-              className="w-full sm:w-auto rounded-lg border-border h-9 px-4 text-xs font-medium active:scale-[0.97] touch-manipulation"
+          </Field>
+        </div>
+        {failed && (
+          <p role="alert" className="text-sm font-medium text-destructive">
+            Data belum tersimpan. Periksa koneksi, lalu simpan lagi.
+          </p>
+        )}
+        {student && (
+          <div className="flex flex-col gap-2 border-t border-border pt-5 lg:hidden">
+            <Button type="button" variant="outline" onClick={() => onDelegate(student)}>Jadikan koordinator</Button>
+            <Button
+              type="button"
+              variant="ghost"
+              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              onClick={() => onDelete(student)}
             >
-              Batal
-            </Button>
-            <Button 
-              type="submit" 
-              className="w-full sm:w-auto rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground h-9 px-4 text-xs font-medium active:scale-[0.97] touch-manipulation"
-            >
-              {student ? "Simpan Perubahan" : "Tambah Siswa"}
+              Hapus siswa
             </Button>
           </div>
-        </form>
-      </CardContent>
-    </Card>
+        )}
+      </SheetBody>
+      <SheetFooter>
+        <Button type="button" variant="outline" onClick={onClose}>Batal</Button>
+        <Button type="submit" disabled={isSaving}>
+          {isSaving && <Loader2 className="animate-spin" />}
+          {student ? "Simpan perubahan" : "Tambah siswa"}
+        </Button>
+      </SheetFooter>
+    </form>
   );
 }
